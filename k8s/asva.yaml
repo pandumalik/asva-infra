@@ -1,0 +1,133 @@
+# The gate: API + dashboard, PostgreSQL and the optional language model. No Service has a public address.
+# Applied by scripts/deploy-asva.sh, which fills in IMAGE, PROJECT and BUCKET and creates the asva-db password.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: asva-db, namespace: asva }
+spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: asva-data, namespace: asva } # run logs for the replay, PDF reports
+spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: asva-slm, namespace: asva }
+spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 10Gi } } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: asva-db, namespace: asva }
+spec:
+  strategy: { type: Recreate } # the disk can be mounted by one pod only
+  selector: { matchLabels: { app: asva-db } }
+  template:
+    metadata: { labels: { app: asva-db } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: postgres
+          image: mirror.gcr.io/library/postgres:17-alpine # Google's Docker Hub mirror: the nodes have no internet access
+          args: [-c, shared_buffers=32MB, -c, max_connections=20]
+          env:
+            - { name: POSTGRES_USER, value: asva }
+            - { name: POSTGRES_DB, value: asva }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: asva-db, key: password } } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pg }
+          ports: [{ containerPort: 5432 }]
+          readinessProbe: { exec: { command: [pg_isready, -q, -h, 127.0.0.1, -U, asva] }, periodSeconds: 5 }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { cpu: 500m, memory: 256Mi } }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: asva-db } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: asva-db, namespace: asva }
+spec: { selector: { app: asva-db }, ports: [{ port: 5432 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: asva, namespace: asva }
+spec:
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: asva } }
+  template:
+    metadata: { labels: { app: asva } }
+    spec:
+      serviceAccountName: asva
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        - name: schema # safe to repeat; fails and is retried until the database answers
+          image: IMAGE
+          command: [node, -e, "const{Client,dbConfig,fs}=require('./config');const c=new Client(dbConfig);c.connect().then(()=>c.query(fs.readFileSync('db/schema.sql','utf8'))).then(()=>c.end()).catch(e=>{console.error(e.message);process.exit(1)})"]
+          env: &db
+            - { name: USE_DATABASE, value: "true" }
+            - { name: DB_HOST, value: asva-db }
+            - { name: DB_USER, value: asva }
+            - { name: DB_DATABASE, value: asva }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: asva-db, key: password } } }
+            - { name: GCP_PROJECT_ID, value: PROJECT }
+            - { name: GCS_BUCKET_NAME, value: BUCKET }
+            - { name: REPORT_COMPANY_NAME, value: Demo Org }
+            - { name: SLM_ENABLED, value: "true" }
+            - { name: SLM_HOST, value: asva-slm }
+            - { name: SLM_MODEL, value: "qwen2.5-coder:3b" }
+            - { name: SLM_CONTEXT_MODEL, value: "llama3.2:3b" }
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: "1", memory: 512Mi } }
+          securityContext: &locked { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+      containers:
+        - name: asva
+          image: IMAGE
+          env: *db
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /health, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: "1", memory: 512Mi } }
+          securityContext: *locked
+          volumeMounts:
+            - { name: data, mountPath: /app/data/events, subPath: events }
+            - { name: data, mountPath: /app/data/report, subPath: report }
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: asva-data } }]
+---
+# started by scripts/start-slm.sh for one run and scaled back to 0, because 4 CPUs cost money
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: asva-slm, namespace: asva }
+spec:
+  replicas: 0
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: asva-slm } }
+  template:
+    metadata: { labels: { app: asva-slm } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: ollama
+          image: mirror.gcr.io/ollama/ollama:0.40.18
+          env:
+            - { name: HOME, value: /models }
+            - { name: OLLAMA_MODELS, value: /models/models }
+            - { name: OLLAMA_HOST, value: "0.0.0.0:11434" }
+          ports: [{ containerPort: 11434 }]
+          readinessProbe: { httpGet: { path: /api/version, port: 11434 }, periodSeconds: 5 }
+          resources: { requests: { cpu: "4", memory: 8Gi }, limits: { cpu: "4", memory: 8Gi } }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: models, mountPath: /models }]
+      volumes: [{ name: models, persistentVolumeClaim: { claimName: asva-slm } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: asva-slm, namespace: asva }
+spec: { selector: { app: asva-slm }, ports: [{ port: 11434 }] }
+---
+# only pods of this namespace may connect: the demo service is vulnerable on purpose and must not reach the gate or its database.
+# kubectl port-forward still works, because it enters through the node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: same-namespace-only, namespace: asva }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress: [{ from: [{ podSelector: {} }] }]

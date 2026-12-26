@@ -213,9 +213,9 @@ function mapSnykContainer(paramA, paramB) {
             cveId: cve,
             filePath: "Dockerfile",
             lineRange: null,
-            codeSnippet: vuln.package ? `Package: ${vuln.package}@${vuln.version} -> Upgrade to: ${vuln.nearestFixedInVersion || 'N/A'}` : null,
+            codeSnippet: vuln.packageName ? `Package: ${vuln.packageName}@${vuln.version} -> Upgrade to: ${vuln.nearestFixedInVersion || 'N/A'}` : null,
             iacContext: {
-                package: vuln.package,
+                package: vuln.packageName,
                 version: vuln.version,
                 fixedIn: vuln.nearestFixedInVersion
             },

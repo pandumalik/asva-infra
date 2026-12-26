@@ -28,8 +28,8 @@ async function handleCompare(req, res) {
             const devVulns = await getVulnerabilitiesByScan(devScanId, repositoryName);
 
             // A helper to uniquely identify a vulnerability
-            // same weakness = same rule/name in the same file (file path kept so two identical rules in different files differ)
-            const generateVulnKey = (vuln) => `${vuln.vulnerabilityName}|${vuln.language}|${vuln.scanType}|${vuln.filePath || ''}`;
+            // same weakness = same CVE, or same rule/name, in the same file. The CVE comes first: titles are shared by many CVEs and are filled in later
+            const generateVulnKey = (vuln) => `${vuln.cveId || vuln.vulnerabilityName}|${vuln.language}|${vuln.scanType}|${vuln.filePath || ''}`;
 
             const uatVulnsMap = new Map();
             uatVulns.forEach(v => uatVulnsMap.set(generateVulnKey(v), v));
@@ -66,6 +66,7 @@ async function handleCompare(req, res) {
                 repositoryName,
                 uatScanId,
                 devScanId,
+                devScannedAt: devVulns[0]?.created_at || null,
                 summary: {
                     fixedCount: fixedVulnerabilities.length,
                     newCount: newVulnerabilities.length,

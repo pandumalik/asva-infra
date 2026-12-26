@@ -1,31 +1,27 @@
 name: Deploy ASVA
-# builds the gate itself and restarts it on the VM
+# builds the gate itself and replaces it in the cluster
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [app/**]
+    paths: [app/**, k8s/asva.yaml, scripts/deploy-asva.sh]
 permissions:
   contents: read
   id-token: write
-concurrency: asva-vm
+concurrency: asva-demo
+env:
+  GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+  GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+  GCP_CI_SA: ${{ vars.GCP_CI_SA }}
+  GKE_CLUSTER: ${{ vars.GKE_CLUSTER }}
+  REGISTRY: ${{ vars.REGISTRY }}
+  IMAGE: ${{ vars.REGISTRY }}/asva
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    env:
-      IMAGE: ${{ vars.REGISTRY }}/asva
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/asva-tunnel
-        with:
-          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_CI_SA }}
-          project: ${{ vars.GCP_PROJECT }}
-          zone: ${{ vars.GCP_ZONE }}
-          registry: ${{ vars.REGISTRY }}
-          wait: "false"
+      - uses: ./.github/actions/asva
+        with: { connect: "false" }
       - run: docker build -t "$IMAGE:latest" app && docker push "$IMAGE:latest"
-      - name: Restart the gate on the VM
-        run: |
-          gcloud compute ssh asva --project "${{ vars.GCP_PROJECT }}" --zone "${{ vars.GCP_ZONE }}" --tunnel-through-iap --quiet --ssh-key-expire-after=1h \
-            --command 'sudo google_metadata_script_runner startup && timeout 60 bash -c "until curl -sf localhost:8080/health; do sleep 2; done"'
+      - run: bash scripts/deploy-asva.sh "$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:latest")" "$GCP_PROJECT" "${{ vars.REPORTS_BUCKET }}" asva-prod

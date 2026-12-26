@@ -7,6 +7,7 @@ resource "google_project_service" "apis" {
     "artifactregistry.googleapis.com",
     "billingbudgets.googleapis.com",
     "compute.googleapis.com",
+    "container.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
     "iap.googleapis.com",
@@ -76,7 +77,7 @@ resource "google_storage_bucket" "reports" {
   }
 }
 
-# ---------------------------------------------------------------- the gate's host
+# ---------------------------------------------------------------- the gate's first host, kept as a stopped backup; the gate now runs on GKE (gke.tf)
 resource "google_service_account" "vm" {
   account_id   = "asva-vm"
   display_name = "ASVA gate VM"
@@ -175,47 +176,6 @@ resource "google_artifact_registry_repository_iam_member" "ci_push" {
   location   = var.region
   role       = "roles/artifactregistry.writer"
   member     = google_service_account.ci.member
-}
-
-# SSH through IAP, on this VM only
-resource "google_iap_tunnel_instance_iam_member" "ci" {
-  instance = google_compute_instance.asva.name
-  zone     = var.zone
-  role     = "roles/iap.tunnelResourceAccessor"
-  member   = google_service_account.ci.member
-}
-
-resource "google_compute_instance_iam_member" "ci_ssh" {
-  instance_name = google_compute_instance.asva.name
-  zone          = var.zone
-  role          = "roles/compute.osAdminLogin" # sudo is needed to restart the gate on deploy
-  member        = google_service_account.ci.member
-}
-
-resource "google_compute_instance_iam_member" "ci_view" {
-  instance_name = google_compute_instance.asva.name
-  zone          = var.zone
-  role          = "roles/compute.viewer"
-  member        = google_service_account.ci.member
-}
-
-resource "google_project_iam_custom_role" "project_get" {
-  role_id     = "asvaProjectGet"
-  title       = "ASVA CI: read project metadata"
-  description = "gcloud compute ssh reads the project before it connects."
-  permissions = ["compute.projects.get"]
-}
-
-resource "google_project_iam_member" "ci_project_get" {
-  project = var.project_id
-  role    = google_project_iam_custom_role.project_get.id
-  member  = google_service_account.ci.member
-}
-
-resource "google_service_account_iam_member" "ci_uses_vm" {
-  service_account_id = google_service_account.vm.name
-  role               = "roles/iam.serviceAccountUser" # OS Login requires it on VMs that carry a service account
-  member             = google_service_account.ci.member
 }
 
 # ---------------------------------------------------------------- cost guard

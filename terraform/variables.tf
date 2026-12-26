@@ -32,6 +32,12 @@ variable "zone" {
   default = "us-central1-a"
 }
 
+variable "gke_region" {
+  type        = string
+  default     = "asia-southeast2" # Jakarta
+  description = "Region of the production cluster. The GKE credit covers any region; the free VM needs a US one."
+}
+
 variable "wif_pool_id" {
   type        = string
   default     = "asva-github"

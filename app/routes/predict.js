@@ -62,7 +62,7 @@ function handlePredict(req, res) {
             return;
         }
         try {
-            const { scanId, algorithm, vulnerabilities, repositoryName, model, enableSlm, iacManifest, contextMode, contextModel, terraformControls } = JSON.parse(body);
+            const { scanId, algorithm, vulnerabilities, repositoryName, model, enableSlm, iacManifest, contextMode, contextModel, terraformControls, adviceFor } = JSON.parse(body);
             console.log("Scanning: " + scanId);
 
             if (!scanId || !algorithm || !['id3', 'rf'].includes(algorithm) || !Array.isArray(vulnerabilities) || !repositoryName) {
@@ -73,7 +73,8 @@ function handlePredict(req, res) {
 
             // severity overrides are computed here, never accepted from the caller
             for (const v of vulnerabilities) { if (v && typeof v === 'object') { delete v.contextualSeverity; delete v.slmVulnScoring; delete v.context; } }
-            const ev = (stage, data) => emit(scanId, stage, data);
+            // adviceFor: patches for a run that was already decided; the dashboard shows them there, without a second gate decision
+            const ev = (stage, data) => { if (!adviceFor || stage.startsWith('slm.')) emit(adviceFor || scanId, stage, data); };
             const gateStart = Date.now();
             ev('gate.start', { repositoryName, algorithm, total: vulnerabilities.length });
 
@@ -216,6 +217,7 @@ function handlePredict(req, res) {
                 detailedDecisions: detailedDecisions
             };
 
+            if (adviceFor) ev('slm.summary', { runs: remediationRuns, verified: verifiedCount, avgLatencyMs });
             ev('gate.done', { overall: overallRecommendation, hold: holdCount, ignore: deployCount, total: vulnerabilities.length, gateMs: Date.now() - gateStart, slm: runSlm && overallRecommendation === 'Hold' ? { runs: remediationRuns, verified: verifiedCount, avgLatencyMs } : null });
 
             try {

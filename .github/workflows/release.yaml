@@ -1,0 +1,90 @@
+name: Release
+# build once, then move the same image through Dev, SIT and UAT. The scan here is the build-time baseline: it reports, it does not block.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [demo-shop/**]
+permissions:
+  contents: write # creates the release tag
+  id-token: write
+concurrency: asva-demo
+env:
+  GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+  GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+  GCP_CI_SA: ${{ vars.GCP_CI_SA }}
+  GKE_CLUSTER: ${{ vars.GKE_CLUSTER }}
+  REGISTRY: ${{ vars.REGISTRY }}
+  IMAGE: ${{ vars.REGISTRY }}/asva-demo-shop
+  VERSION: v1.0.${{ github.run_number }}
+  SCAN_ID: build-v1.0.${{ github.run_number }}
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+      sha_tag: ${{ steps.push.outputs.sha_tag }}
+      version: ${{ env.VERSION }}
+      scan_id: ${{ env.SCAN_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/asva
+      - run: |
+          node scripts/gate.js event --scan-id "$SCAN_ID" --stage scan.start --data '{"service":"asva-demo-shop","kind":"release","tag":"'"$VERSION"'","runUrl":"https://github.com/'"$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"'"}'
+          bash scripts/flow.sh "$SCAN_ID" Build running
+      - name: Build and push, tagged with the commit
+        id: push
+        run: |
+          tag="sha-${GITHUB_SHA::7}"
+          docker build -t "$IMAGE:$tag" demo-shop
+          docker push -q "$IMAGE:$tag"
+          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$tag")" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=$tag" >> "$GITHUB_OUTPUT"
+      - run: |
+          bash scripts/flow.sh "$SCAN_ID" Build "done" "${{ steps.push.outputs.sha_tag }}"
+          bash scripts/flow.sh "$SCAN_ID" Scan running
+      - if: failure()
+        run: bash scripts/flow.sh "$SCAN_ID" Build failed
+
+  baseline:
+    name: Baseline
+    needs: build
+    uses: ./.github/workflows/scan.yaml
+    with:
+      mode: baseline
+      image: ${{ needs.build.outputs.image }}
+      ref: ${{ github.sha }}
+      scan_id: ${{ needs.build.outputs.scan_id }}
+      scan_step: Scan
+      decide_step: Baseline
+    secrets:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+
+  dev:
+    name: Dev
+    needs: [build, baseline]
+    uses: ./.github/workflows/deploy.yaml
+    with: { env: dev, step: Dev, ref: "${{ github.sha }}", image: "${{ needs.build.outputs.image }}", tag: "${{ needs.build.outputs.sha_tag }}", scan_id: "${{ needs.build.outputs.scan_id }}" }
+  sit:
+    name: SIT
+    needs: [build, dev]
+    uses: ./.github/workflows/deploy.yaml
+    with: { env: sit, step: SIT, ref: "${{ github.sha }}", image: "${{ needs.build.outputs.image }}", tag: "${{ needs.build.outputs.version }}", scan_id: "${{ needs.build.outputs.scan_id }}" }
+  uat:
+    name: UAT
+    needs: [build, sit]
+    uses: ./.github/workflows/deploy.yaml
+    with: { env: uat, step: UAT, ref: "${{ github.sha }}", image: "${{ needs.build.outputs.image }}", tag: "${{ needs.build.outputs.version }}-uat", scan_id: "${{ needs.build.outputs.scan_id }}" }
+
+  tag:
+    name: Release tag
+    needs: uat
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tag the commit, so a promotion weeks later scans the same source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$VERSION" -f "sha=$GITHUB_SHA" --silent
+          echo "Promote it with **Tag Promote**, version \`$VERSION\`." >> "$GITHUB_STEP_SUMMARY"

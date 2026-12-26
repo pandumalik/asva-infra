@@ -1,0 +1,89 @@
+name: Scan and decide
+# used by Release (baseline at build time) and Tag Promote (gate at promotion time), so both scan in the same way
+on:
+  workflow_call:
+    inputs:
+      mode: { type: string, required: true, description: baseline or gate }
+      image: { type: string, required: true, description: "Image with its digest" }
+      ref: { type: string, required: true, description: Commit or tag the image was built from }
+      scan_id: { type: string, required: true }
+      baseline_id: { type: string, default: "" }
+      scan_step: { type: string, required: true, description: Name of the scan step on the dashboard }
+      decide_step: { type: string, required: true, description: Name of the decision step on the dashboard }
+      slm: { type: string, default: "off" }
+    secrets:
+      SNYK_TOKEN: { required: true }
+    outputs:
+      decision:
+        description: Deploy or Hold
+        value: ${{ jobs.decide.outputs.decision }}
+env:
+  GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+  GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+  GCP_CI_SA: ${{ vars.GCP_CI_SA }}
+  GKE_CLUSTER: ${{ vars.GKE_CLUSTER }}
+  REGISTRY: ${{ vars.REGISTRY }}
+  IMAGE: ${{ inputs.image }}
+  REF: ${{ inputs.ref }}
+  SCAN_ID: ${{ inputs.scan_id }}
+jobs:
+  scan:
+    name: ${{ matrix.tool }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        tool: [SonarQube, Snyk Code, Snyk Container, Trivy image, Trivy config, Checkov]
+    env:
+      TOOL: ${{ matrix.tool }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: Take the source of the scanned release
+        run: git checkout "$REF" -- demo-shop
+      - uses: ./.github/actions/asva
+      - uses: aquasecurity/setup-trivy@v0.3.1
+        if: startsWith(matrix.tool, 'Trivy')
+      - run: npm install -g snyk@1.1305.1
+        if: startsWith(matrix.tool, 'Snyk')
+      - name: Scan
+        env:
+          SNYK_TOKEN: ${{ startsWith(matrix.tool, 'Snyk') && secrets.SNYK_TOKEN || '' }}
+        run: node scripts/gate.js scan --tool "$TOOL" --image "$IMAGE" --scan-id "$SCAN_ID"
+      - if: failure()
+        run: bash scripts/flow.sh "$SCAN_ID" "${{ inputs.scan_step }}" failed "$TOOL"
+      - uses: actions/upload-artifact@v7
+        with: { name: "scan-${{ matrix.tool }}", path: out/scan-*.json, if-no-files-found: error }
+
+  decide:
+    name: ${{ inputs.decide_step }}
+    needs: scan
+    runs-on: ubuntu-latest
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - run: git checkout "$REF" -- demo-shop
+      - uses: ./.github/actions/asva
+        with: { slm: "${{ inputs.slm }}" }
+      - uses: actions/download-artifact@v8
+        with: { pattern: scan-*, path: scans, merge-multiple: true }
+      - run: |
+          bash scripts/flow.sh "$SCAN_ID" "${{ inputs.scan_step }}" "done"
+          bash scripts/flow.sh "$SCAN_ID" "${{ inputs.decide_step }}" running
+      - name: Ask the gate
+        id: gate
+        env:
+          SLM: ${{ inputs.slm }}
+          MODE: ${{ inputs.mode }}
+          BASELINE_ID: ${{ inputs.baseline_id }}
+        run: node scripts/gate.js "$MODE" --image "$IMAGE" --scan-id "$SCAN_ID" --baseline-id "$BASELINE_ID" --scans scans
+      - run: bash scripts/flow.sh "$SCAN_ID" "${{ inputs.decide_step }}" "done" "${{ steps.gate.outputs.decision }}"
+      - if: failure()
+        run: bash scripts/flow.sh "$SCAN_ID" "${{ inputs.decide_step }}" failed
+      - name: Stop the small language model
+        if: always() && inputs.slm != 'off'
+        run: kubectl --context asva-prod -n asva scale deploy/asva-slm --replicas=0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: asva-result, path: out/ }

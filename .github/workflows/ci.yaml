@@ -16,7 +16,7 @@ jobs:
         working-directory: app
       - run: node scripts/test-context.js && node scripts/test-scoring.js
         working-directory: app
-      - run: node --check scripts/gate.js
+      - run: node --check scripts/gate.js && node scripts/test-approval.js
       - uses: hashicorp/setup-terraform@v4
       - run: terraform fmt -check && terraform init -backend=false -input=false && terraform validate
         working-directory: terraform

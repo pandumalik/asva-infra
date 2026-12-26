@@ -1,4 +1,4 @@
-// ASVA DEMO SERVICE: synthetic and intentionally vulnerable. Never deploy it.
+// ASVA DEMO SERVICE: synthetic and intentionally vulnerable. Never expose it.
 // Each weakness is planted to show one kind of cross-layer judgement during the thesis defense:
 //   XSS (CWE-79), SQL injection (CWE-89)     -> fully covered by the ingress WAF (ModSecurity + OWASP CRS)
 //   cleartext HTTP (CWE-319)                 -> fully covered by force-ssl-redirect at the ingress

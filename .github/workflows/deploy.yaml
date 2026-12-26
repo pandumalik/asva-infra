@@ -1,0 +1,41 @@
+name: Deploy to one environment
+# gives the scanned image one more tag and deploys it; nothing is rebuilt
+on:
+  workflow_call:
+    inputs:
+      env: { type: string, required: true, description: "dev, sit, uat or prod" }
+      step: { type: string, required: true, description: Name on the dashboard }
+      image: { type: string, required: true, description: Image with its digest }
+      tag: { type: string, required: true }
+      ref: { type: string, required: true, description: Commit or tag the image was built from }
+      scan_id: { type: string, required: true }
+env:
+  GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+  GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+  GCP_CI_SA: ${{ vars.GCP_CI_SA }}
+  GKE_CLUSTER: ${{ vars.GKE_CLUSTER }}
+  REGISTRY: ${{ vars.REGISTRY }}
+  IMAGE: ${{ inputs.image }}
+  TAG: ${{ inputs.tag }}
+  SCAN_ID: ${{ inputs.scan_id }}
+  STEP: ${{ inputs.step }}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: Take the chart of this release, the one that was scanned
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout "$REF" -- demo-shop
+      - uses: ./.github/actions/asva
+      - run: bash scripts/flow.sh "$SCAN_ID" "$STEP" running
+      - name: Tag, deploy and smoke-test
+        run: |
+          gcloud artifacts docker tags add "$IMAGE" "${IMAGE%@*}:$TAG"
+          bash scripts/deploy-env.sh "${{ inputs.env }}" "${IMAGE%@*}" "$TAG" asva-prod
+          echo "$STEP runs \`$TAG\`, digest \`${IMAGE#*@}\`." >> "$GITHUB_STEP_SUMMARY"
+      - run: bash scripts/flow.sh "$SCAN_ID" "$STEP" "done" "$TAG"
+      - if: failure()
+        run: bash scripts/flow.sh "$SCAN_ID" "$STEP" failed

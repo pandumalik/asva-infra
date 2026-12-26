@@ -33,6 +33,9 @@ function emit(scanId, stage, data = {}) {
 function handleStream(req, res) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write(': connected\n\n');
+    // a browser that opens or reconnects during a run first gets what it missed
+    const [latest] = listRuns();
+    if (latest) readRun(latest.scanId).forEach(ev => res.write(`data: ${JSON.stringify(ev)}\n\n`));
     clients.add(res);
     const ping = setInterval(() => res.write(': ping\n\n'), 15000);
     req.on('close', () => { clearInterval(ping); clients.delete(res); });
@@ -56,18 +59,24 @@ function handleEmit(req, res) {
     });
 }
 
-function handleRuns(req, res) {
-    let runs = [];
+function listRuns() {
     try {
-        runs = fs.readdirSync(DIR).filter(f => f.endsWith('.jsonl'))
+        return fs.readdirSync(DIR).filter(f => f.endsWith('.jsonl'))
             .map(f => ({ scanId: f.slice(0, -6), mtime: fs.statSync(path.join(DIR, f)).mtimeMs }))
             .sort((a, b) => b.mtime - a.mtime);
-    } catch { /* no runs yet */ }
-    res.writeHead(200);
-    res.end(JSON.stringify(runs));
+    } catch { return []; } // no runs yet
 }
 
-// POST /events/replay?scanId=..&speed=..  re-broadcasts a logged run with its original timing
+// a truncated last line (run killed mid-write) must not crash the server
+const readRun = (scanId) => fs.readFileSync(path.join(DIR, `${scanId}.jsonl`), 'utf8').split('\n').filter(Boolean)
+    .flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
+
+function handleRuns(req, res) {
+    res.writeHead(200);
+    res.end(JSON.stringify(listRuns()));
+}
+
+// POST /events/replay?scanId=..&speed=..  re-broadcasts a logged run
 function handleReplay(req, res, params) {
     const scanId = params.get('scanId');
     const speed = Math.min(Math.max(Number(params.get('speed')) || 1, 0.25), 50);
@@ -77,15 +86,15 @@ function handleReplay(req, res, params) {
         res.end(JSON.stringify({ error: 'run not found' }));
         return;
     }
-    // a truncated last line (run killed mid-write) must not crash the server
-    const events = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
-    const t0 = events[0]?.t || 0;
-    const start = Date.now();
-    events.forEach(ev => setTimeout(
-        () => broadcast({ ...ev, replay: true, t: start + (ev.t - t0) / speed, origT: ev.t }), // origT keeps real durations on screen
-        (ev.t - t0) / speed));
+    const events = readRun(scanId);
+    // a wait, such as a person deciding, is cut to 10 seconds; origT keeps the real durations on screen
+    let at = 0;
+    events.forEach((ev, i) => {
+        if (i) at += Math.min(Math.max(ev.t - events[i - 1].t, 0), 10000) / speed;
+        setTimeout(() => broadcast({ ...ev, replay: true, origT: ev.t }), at);
+    });
     res.writeHead(202);
-    res.end(JSON.stringify({ scanId, events: events.length, durationMs: Math.round((events.at(-1).t - t0) / speed) }));
+    res.end(JSON.stringify({ scanId, events: events.length, durationMs: Math.round(at) }));
 }
 
 module.exports = { emit, handleStream, handleEmit, handleRuns, handleReplay };

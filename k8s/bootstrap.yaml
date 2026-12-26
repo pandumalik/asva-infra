@@ -1,0 +1,8 @@
+# Applied once by the owner, together with environment.yaml (README, step 1): the CI account may not create RBAC rules.
+apiVersion: v1
+kind: Namespace
+metadata: { name: asva }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: asva, namespace: asva } # Terraform gives this account write access to the report bucket

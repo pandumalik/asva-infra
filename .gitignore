@@ -7,3 +7,7 @@ terraform.tfvars
 # working notes for the author's own sessions; not for a public repository
 CONTEXT.md
 CLAUDE.local.md
+# local credentials and editor settings
+github_pat.txt
+*.token
+.claude/

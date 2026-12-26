@@ -47,8 +47,21 @@ main { padding: 20px 24px 40px; display: grid; gap: 20px; }
 .tool { display: flex; justify-content: space-between; font-size: 13px; font-family: var(--mono); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--line); }
 .dot.running { background: var(--accent); animation: pulse 1s infinite; }
-.dot.done { background: var(--ok); } .dot.skipped { background: var(--muted); }
+.dot.done { background: var(--ok); } .dot.skipped { background: var(--muted); } .dot.failed { background: var(--hold); }
 @keyframes pulse { 50% { opacity: .3; } }
+
+.flow { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.flow li { flex: 1 1 120px; background: var(--panel2); border: 1px solid var(--line); border-top: 3px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.flow li.running, .flow li.waiting { border-top-color: var(--accent); } .flow li.done { border-top-color: var(--ok); } .flow li.failed { border-top-color: var(--hold); }
+.flow li b { display: block; } .flow li .meta { overflow-wrap: anywhere; }
+.flow li.running .state, .flow li.waiting .state { color: var(--accent); } .flow li.done .state { color: var(--ok); } .flow li.failed .state { color: var(--hold); }
+.envs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.env { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.env b { display: block; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.ask { border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.nums { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-bottom: 10px; }
+.nums div { color: var(--muted); font-size: 12px; } .nums b { display: block; font: 700 24px/1.2 var(--mono); color: var(--text); }
 
 .share { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
 .share .bar { display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: var(--panel2); margin-top: 8px; }
@@ -99,7 +112,7 @@ tr.Hold td:first-child { box-shadow: 3px 0 0 var(--hold) inset; }
 .patch .reason { padding: 6px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
 .spinner { color: var(--accent); font-family: var(--mono); font-size: 12px; }
 
-@media (max-width: 1100px) { .pipeline { grid-template-columns: repeat(2, 1fr); } .cols { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .pipeline { grid-template-columns: repeat(2, 1fr); } .cols { grid-template-columns: 1fr; } .envs { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { header, main { padding-left: 16px; padding-right: 16px; } .pipeline { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
@@ -122,6 +135,18 @@ tr.Hold td:first-child { box-shadow: 3px 0 0 var(--hold) inset; }
 </header>
 
 <main>
+  <div class="cols">
+    <section class="panel">
+      <h2>GitHub flow <small id="flowmeta"></small></h2>
+      <ol class="flow" id="flow"></ol>
+      <div id="ask" aria-live="polite"></div>
+    </section>
+    <section class="panel">
+      <h2>Environments <small id="envmeta"></small></h2>
+      <div class="envs" id="envs"></div>
+    </section>
+  </div>
+
   <div class="pipeline">
     <div class="stage" id="st-scan"><div class="n">Stage 1</div><h3>Multi-scanner</h3><span class="st"></span><div id="tools"><div class="empty">waiting for runner…</div></div></div>
     <div class="stage" id="st-norm"><div class="n">Stage 2</div><h3>Normalization</h3><span class="st"></span><div id="norm"></div></div>
@@ -132,9 +157,15 @@ tr.Hold td:first-child { box-shadow: 3px 0 0 var(--hold) inset; }
 
   <div class="share">
     <strong>Gate outcome</strong> <span class="meta" id="sharetxt"></span>
+    <button id="pdf" hidden style="float:right">PDF report</button>
     <div class="bar"><div id="bar-hold" style="width:0;background:var(--hold)"></div><div id="bar-ignore" style="width:0;background:var(--ok)"></div></div>
     <div class="legend">Hold = blocks promotion (sent to remediation) · Ignore = non-blocking, recorded in the report</div>
   </div>
+
+  <section class="panel">
+    <h2>Vulnerability drift since the build <small id="driftmeta"></small></h2>
+    <div id="drift"></div>
+  </section>
 
   <div class="cols">
     <section class="panel">
@@ -163,10 +194,16 @@ const sev = (s, old) => s ? `<span class="sev ${esc(s)}${old ? ' old' : ''}">${e
 const sevPair = (f) => f.contextualSeverity && f.contextualSeverity !== f.severity ? `${sev(f.severity, true)} → ${sev(f.contextualSeverity)}` : sev(f.severity);
 const secs = (ms) => (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s';
 const MAX_ROWS = 400;
+const link = (url, text) => /^https:\/\/github\.com\//.test(url || '') ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : '';
+const STEPS = { // the jobs of .github/workflows/release.yaml and promote.yaml
+  release: ['Build', 'Scan', 'Baseline', 'Dev', 'SIT', 'UAT'],
+  promote: ['Start', 'Re-scan', 'Gate', 'Approval', 'Production'],
+};
+const ENVS = { dev: 'Dev', sit: 'SIT', uat: 'UAT', prod: 'Production' };
 
 let S;
 function reset(scanId) {
-  S = { scanId, t0: null, last: null, tools: {}, ctx: { judged: 0, full: 0, partial: 0, none: 0, downgraded: 0, raised: 0 }, findings: [], patches: {}, done: false, stages: {} };
+  S = { scanId, t0: null, last: null, tools: {}, ctx: { judged: 0, full: 0, partial: 0, none: 0, downgraded: 0, raised: 0 }, findings: [], patches: {}, done: false, stages: {}, steps: null, flow: {} };
   $('scan').textContent = scanId || '—';
   $('svc').textContent = '—';
   ['tools', 'norm', 'ctxsum', 'gatesum', 'slmsum', 'controls', 'rows', 'ctxmode', 'slmmodel', 'sharetxt'].forEach(id => $(id).innerHTML = '');
@@ -175,6 +212,10 @@ function reset(scanId) {
   $('patches').innerHTML = '<div class="empty">Patches for held findings appear here when the SLM tier is enabled.</div>';
   $('bar-hold').style.width = $('bar-ignore').style.width = '0';
   $('bar-hold').textContent = $('bar-ignore').textContent = '';
+  $('flowmeta').textContent = $('driftmeta').textContent = $('ask').innerHTML = '';
+  $('flow').innerHTML = '<li>no GitHub run on screen</li>';
+  $('drift').innerHTML = '<div class="empty">The promotion scan is compared with the build-time baseline here.</div>';
+  $('pdf').hidden = true;
   document.querySelectorAll('.stage').forEach(el => { el.className = 'stage'; el.querySelector('.st').textContent = ''; });
   setVerdict('running', 'RUNNING');
 }
@@ -192,7 +233,7 @@ const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
 
 function renderTools() {
   $('tools').innerHTML = Object.entries(S.tools).map(([name, r]) =>
-    `<div class="tool"><span><span class="dot ${esc(r.status)}"></span>${esc(name)}</span><span>${r.status === 'running' ? '…' : r.status === 'skipped' ? 'skip' : secs(r.end - r.start)}</span></div>`).join('');
+    `<div class="tool"><span><span class="dot ${esc(r.status)}"></span>${esc(name)}</span><span>${r.status === 'running' ? '…' : r.status === 'skipped' ? 'skip' : r.status === 'failed' ? 'FAILED' : (r.findings === undefined ? '' : num(r.findings) + ' · ') + secs(r.end - r.start)}</span></div>`).join('');
 }
 function renderCtxSum() {
   const c = S.ctx;
@@ -207,6 +248,27 @@ function renderRows() {
   $('rows').innerHTML = list.slice(0, MAX_ROWS).map(f => `<tr class="${esc(f.decision)}"><td>${num(f.i) + 1}</td><td>${sevPair(f)}</td><td>${esc(f.scanType)}</td>
     <td class="name">${esc(f.name)}${f.file ? `<div class="meta">${esc(f.file)}${f.line ? ':' + esc(f.line) : ''}</div>` : ''}</td><td><span class="badge ${esc(f.decision)}">${esc(f.decision)}</span></td></tr>`).join('')
     + (list.length > MAX_ROWS ? `<tr><td colspan="5" class="meta">… ${list.length - MAX_ROWS} more (see PDF report)</td></tr>` : '');
+}
+function renderFlow() {
+  if (!S.steps) return;
+  $('flow').innerHTML = S.steps.map(name => {
+    const f = S.flow[name] || {}, ms = f.start && f.end ? f.end - f.start : 0;
+    return `<li class="${esc(f.status || '')}"><b>${esc(name)}</b><span class="meta"><span class="state">${esc(f.status || 'not started')}</span>${ms ? ' · ' + secs(ms) : ''}${f.detail ? '<br>' + esc(f.detail) : ''}</span></li>`;
+  }).join('');
+}
+function step(name, status, t, detail) {
+  const f = S.flow[name] = S.flow[name] || {};
+  if (status === 'running' || status === 'waiting') f.start = f.start || t; else f.end = t;
+  f.status = status; f.detail = detail || f.detail;
+  if (status === 'failed' || (status === 'done' && name === S.steps?.at(-1))) S.done = true;
+  renderFlow();
+}
+function renderEnvs(list, note) {
+  $('envmeta').textContent = note;
+  $('envs').innerHTML = Object.entries(ENVS).map(([id, name]) => {
+    const e = list.find(x => x.env === id) || {};
+    return `<div class="env"><span class="dot ${e.ready ? 'done' : e.tag ? 'running' : ''}"></span>${name}<b>${esc(e.tag || '—')}</b><span class="meta">${e.ready ? 'running' : e.tag ? 'starting' : 'nothing deployed'}</span></div>`;
+  }).join('');
 }
 function diffHtml(d) {
   return esc(d).split('\n').map(l => l.startsWith('+') && !l.startsWith('+++') ? `<span class="a">${l}</span>` :
@@ -223,12 +285,33 @@ function handle(e) {
   S.t0 = S.t0 ?? e.t; S.last = e.t;
 
   switch (e.stage) {
+    case 'flow.step':
+      step(e.step, e.status, e.t, e.detail);
+      // a replay shows what the run itself deployed, not what runs now
+      if (S.replay) renderEnvs(Object.entries(ENVS).filter(([, n]) => S.flow[n]?.status === 'done').map(([env, n]) => ({ env, tag: S.flow[n].detail, ready: true })), 'as deployed in this run');
+      break;
+    case 'approval': {
+      const text = { waiting: 'Waiting for a person: comment /approve or /reject in the issue.', approved: `Risk accepted by ${e.by}.`, rejected: `Risk refused by ${e.by}: not promoted.`, expired: 'Nobody answered in time: not promoted.' }[e.status] || e.status;
+      $('ask').innerHTML = `<div class="ask">${esc(text)} ${link(e.url, 'Open the issue')}</div>`;
+      step('Approval', e.status === 'waiting' ? 'waiting' : e.status === 'approved' ? 'done' : 'failed', e.t, e.status === 'waiting' ? '' : e.status);
+      if (e.status === 'approved') setVerdict('Deploy', 'RISK ACCEPTED'); else if (e.status !== 'waiting') setVerdict('Hold', 'NOT PROMOTED');
+      break;
+    }
+    case 'drift':
+      $('driftmeta').textContent = e.baselineAt ? `${e.baselineId}, scanned ${new Date(e.baselineAt).toLocaleString()}` : e.baselineId;
+      $('drift').innerHTML = !e.comparable ? '<div class="empty">No stored findings for this baseline, so drift cannot be told apart from old findings.</div>'
+        : `<div class="nums"><div><b style="color:var(--${num(e.fresh) ? 'hold' : 'ok'})">${num(e.fresh)}</b>new since the build</div><div><b>${num(e.serious)}</b>of them High or Critical</div>
+          <div><b>${num(e.known)}</b>known at build time</div><div><b>${num(e.gone)}</b>no longer reported</div><div><b>${((e.t - new Date(e.baselineAt)) / 864e5).toFixed(1)}</b>days between the scans</div></div>`
+          + (e.items || []).map(v => `<div class="tool"><span>${sev(v.severity)} ${esc(v.id || '')} ${esc(v.name)}</span></div>`).join('');
+      break;
     case 'scan.start':
+      S.steps = STEPS[e.kind] || null; renderFlow();
+      $('flowmeta').innerHTML = S.steps ? [esc(e.tag || ''), link(e.runUrl, 'open the run on GitHub')].filter(Boolean).join(' · ') : 'started from a laptop';
       $('svc').textContent = e.service; $('tools').innerHTML = ''; stage('scan', 'running', e.t); break;
     case 'scan.stage': {
       const r = S.tools[e.tool] = S.tools[e.tool] || {};
       if (e.status === 'running') r.start = e.t; else r.end = e.t;
-      r.status = e.status; renderTools(); break;
+      r.findings = e.findings; r.status = e.status; renderTools(); break;
     }
     case 'scan.normalized': {
       stage('scan', 'done', e.t); stage('norm', 'done', e.t);
@@ -286,13 +369,18 @@ function handle(e) {
       break;
     case 'slm.done': {
       const el = $('p' + e.i); if (!el) break;
-      el.querySelector('.spinner').outerHTML = `<span class="badge ${esc(e.status)}">${e.status === 'VERIFIED' ? 'verified' : 'escalated to human'}</span><span class="meta">${secs(e.latencyMs || 0)}</span>`;
+      el.querySelector('.spinner').outerHTML = `<span class="badge ${esc(e.status)}">${e.status === 'VERIFIED' ? 'passed the checks' : 'escalated to human'}</span><span class="meta">${secs(e.latencyMs || 0)}</span>`;
       if (e.patchDiff) el.insertAdjacentHTML('beforeend', `<pre>${diffHtml(e.patchDiff)}</pre>`);
       if (e.reason) el.insertAdjacentHTML('beforeend', `<div class="reason">${esc(e.stage ? e.stage + ': ' : '')}${esc(e.reason)}</div>`);
       break;
     }
+    case 'slm.summary':
+      stage('slm', 'done', e.t);
+      $('slmsum').innerHTML = kv('patches generated', num(e.runs)) + kv('passed the checks', num(e.verified), 'ok') + kv('avg latency', secs(num(e.avgLatencyMs)));
+      break;
     case 'gate.done':
-      S.done = true;
+      S.done = !S.steps; // a GitHub run goes on after the decision
+      $('pdf').hidden = false;
       if (S.stages.slm?.start) stage('slm', 'done', e.t);
       else { $('st-slm').className = 'stage skipped'; $('st-slm').querySelector('.st').textContent = e.overall === 'Hold' ? 'off' : 'not needed'; }
       $('gatesum').innerHTML += kv('gate time', secs(e.gateMs));
@@ -307,6 +395,19 @@ setInterval(() => {
   $('elapsed').textContent = secs((S.done || S.replay ? S.last : Date.now()) - S.t0);
 }, 200);
 $('holdonly').onchange = renderRows;
+$('pdf').onclick = async () => {
+  const res = await fetch('/report', { method: 'POST', body: JSON.stringify({ scanId: S.scanId, repositoryName: $('svc').textContent }) });
+  if (!res.ok) return alert('The report is not ready yet.');
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: `${S.scanId}.pdf` });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+async function loadEnvs() {
+  if (S.replay) return;
+  try {
+    const res = await fetch('/environments');
+    renderEnvs(res.ok ? await res.json() : [], res.ok ? 'live from the cluster' : 'only visible when the gate runs in the cluster');
+  } catch { renderEnvs([], 'gate offline'); }
+}
 
 async function loadRuns() {
   try {
@@ -324,6 +425,7 @@ $('replay').onclick = () => startReplay($('runs').value, $('speed').value);
 // Bookmarkable demo: /dashboard?replay=<scanId>&speed=5
 const q = new URLSearchParams(location.search);
 reset(null); setVerdict('', 'WAITING');
+loadEnvs(); setInterval(loadEnvs, 5000);
 const es = new EventSource('/events');
 es.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (err) { console.error(err); } };
 let started = false;

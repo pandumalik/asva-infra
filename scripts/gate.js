@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // ASVA runner for the demo service. Same script in GitHub Actions and on a laptop.
-//   node scripts/gate.js baseline --image REF --scan-id ID                     scan the image at build time and store it
-//   node scripts/gate.js gate     --image REF --scan-id ID --baseline-id ID    full gate at promotion, plus drift since the build
+//   node scripts/gate.js scan     --tool NAME --image REF --scan-id ID         one scanner, result in out/ (GitHub runs them as parallel jobs)
+//   node scripts/gate.js baseline --image REF --scan-id ID [--scans DIR]       scan at build time and store the result
+//   node scripts/gate.js gate     --image REF --scan-id ID --baseline-id ID [--scans DIR]   full gate at promotion, plus drift since the build
 //   node scripts/gate.js label    --scan-id ID                                 store the engineer's acceptance as training labels
+//   node scripts/gate.js event    --scan-id ID --stage NAME --data JSON        one line for the dashboard
+// --scans DIR takes the results of earlier "scan" runs; without it every scanner runs here.
 // Env: ASVA_URL (default http://localhost:8080), SLM=off|explain|fix (default off)
 // Any scanner or API failure exits 1: the gate fails closed.
 const fs = require('fs');
@@ -20,7 +23,7 @@ const SLM = process.env.SLM || 'off';
 
 const mode = process.argv[2];
 const arg = (k) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : undefined; };
-const image = arg('image'), scanId = arg('scan-id'), baselineId = arg('baseline-id');
+const image = arg('image'), scanId = arg('scan-id'), baselineId = arg('baseline-id'), scansDir = arg('scans');
 
 // async, so the scanners run side by side
 function run(cmd, args, okCodes = [0]) {
@@ -50,38 +53,103 @@ function api(route, body, { raw = false } = {}) {
 }
 const emit = (stage, data) => api('/events', { scanId, stage, ...data });
 
-async function scan(tool, scanType, fn) {
-    await emit('scan.stage', { tool, status: 'running' });
-    const findings = mapVulnerabilities({ language: 'JS', scanType }, await fn());
-    await emit('scan.stage', { tool, status: 'done' });
-    console.log(`${tool}: ${findings.length} findings`);
-    return findings;
+// Starts an empty SonarQube, analyses the code and returns its issues and hotspots. Nothing outlives the run.
+async function sonarQube() {
+    const name = `asva-sonar-${process.pid}`;
+    await run('docker', ['run', '-d', '--name', name, '-p', '127.0.0.1::9000', '-e', 'SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true', 'sonarqube:9.9.8-community']);
+    try {
+        const host = (await run('docker', ['port', name, '9000'])).trim();
+        const login = ['admin', 'admin']; // the default of an empty server that only this machine can reach
+        const get = async (route) => {
+            const res = await fetch(`http://${host}/api/${route}`, { headers: { Authorization: `Basic ${Buffer.from(login.join(':')).toString('base64')}` } });
+            if (!res.ok) throw new Error(`SonarQube ${route} answered ${res.status}`);
+            return res.json();
+        };
+        const until = async (what, test) => {
+            for (let i = 0; i < 120; i++) {
+                if (await test().catch(() => false)) return;
+                await new Promise(r => setTimeout(r, 2000));
+            }
+            throw new Error(`SonarQube: ${what} took more than 4 minutes`);
+        };
+        await until('start', async () => (await get('system/status')).status === 'UP');
+        await run('docker', ['run', '--rm', '--network', `container:${name}`, '-v', `${SHOP}:/usr/src:ro`, 'sonarsource/sonar-scanner-cli:11',
+            '-Dsonar.host.url=http://localhost:9000', `-Dsonar.projectKey=${SERVICE}`, `-Dsonar.login=${login[0]}`, `-Dsonar.password=${login[1]}`,
+            '-Dsonar.working.directory=/tmp/scanner', '-Dsonar.scm.disabled=true']);
+        await until('analysis', async () => {
+            const { queue, current } = await get(`ce/component?component=${SERVICE}`);
+            return !queue.length && current?.status === 'SUCCESS';
+        });
+        const { issues, paging } = await get(`issues/search?componentKeys=${SERVICE}&types=VULNERABILITY&ps=500`);
+        const { hotspots, paging: more } = await get(`hotspots/search?projectKey=${SERVICE}&ps=500`);
+        // shortcut: one page of 500; read more pages when a service has that many
+        if (paging.total > 500 || more.total > 500) throw new Error('SonarQube reports more than 500 findings of one kind');
+        return { paging, issues, hotspots };
+    } finally {
+        await run('docker', ['rm', '-f', name]);
+    }
 }
 
-const scanImage = () => scan('Trivy image', 'SCA', async () => {
-    const report = JSON.parse(await run('trivy', ['image', '--quiet', '--scanners', 'vuln', '--format', 'json', image]));
-    // the target must read the same in every scan of the artifact, because /compare matches on it
-    report.Results = (report.Results || []).map(r => ({ ...r, Target: r.Target.replace(image, SERVICE) }));
-    return report;
-});
+async function snykJson(args) {
+    const file = path.join(OUT, `snyk-${args[0]}.json`);
+    fs.rmSync(file, { force: true }); // never read an earlier run's result
+    await run('snyk', [...args, `--json-file-output=${file}`], [0, 1]); // 1 = findings
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
 
-async function scanAll() {
-    const manifest = path.join(OUT, 'rendered.yaml');
-    fs.writeFileSync(manifest, await run('helm', ['template', SERVICE, path.join(SHOP, 'helm')]));
-    const [tf, ...scans] = await Promise.all([
-        run('node', [path.join(ROOT, 'app/scripts/terraform-context.js'), '--tf', path.join(SHOP, 'infra/terraform'), '--service', SERVICE, '--helm', manifest]),
-        scan('Snyk Code', 'SAST', async () => {
-            const file = path.join(OUT, 'snyk-code.json');
-            fs.rmSync(file, { force: true }); // never read an earlier run's result
-            await run('snyk', ['code', 'test', SHOP, `--json-file-output=${file}`], [0, 1]); // 1 = findings
-            return JSON.parse(fs.readFileSync(file, 'utf8'));
-        }),
-        scanImage(),
-        scan('Trivy config', 'IAC', async () => JSON.parse(await run('trivy', ['config', '--quiet', '--format', 'json', manifest]))),
-        scan('Checkov', 'IAC', async () => JSON.parse(await run('docker', ['run', '--rm', '-v', `${path.join(SHOP, 'helm')}:/helm:ro`,
-            'bridgecrew/checkov:3.3.0', '-d', '/helm', '--framework', 'helm', '-o', 'json'], [0, 1]))),
-    ]);
-    return { findings: scans.flat(), iacManifest: fs.readFileSync(manifest, 'utf8'), terraformControls: JSON.parse(tf).controls };
+async function renderChart(file) {
+    fs.writeFileSync(file, await run('helm', ['template', SERVICE, path.join(SHOP, 'helm')]));
+    return file;
+}
+
+const TOOLS = {
+    'SonarQube': ['SAST', sonarQube],
+    'Snyk Code': ['SAST', () => snykJson(['code', 'test', SHOP])],
+    'Snyk Container': ['SCA', async () => {
+        const report = await snykJson(['container', 'test', image, '--exclude-app-vulns']); // Trivy covers the npm packages
+        // Snyk lists a weakness once for every dependency path that leads to it
+        report.vulnerabilities = [...new Map(report.vulnerabilities.map(v => [`${v.id}|${v.packageName}`, v])).values()];
+        return report;
+    }],
+    'Trivy image': ['SCA', async () => {
+        const report = JSON.parse(await run('trivy', ['image', '--quiet', '--scanners', 'vuln', '--format', 'json', image]));
+        // the target must read the same in every scan of the artifact, because /compare matches on it
+        report.Results = (report.Results || []).map(r => ({ ...r, Target: r.Target.replace(image, SERVICE) }));
+        return report;
+    }],
+    'Trivy config': ['IAC', async () => {
+        // a name without the folder: the target is part of the finding, and /compare matches on it
+        const dir = fs.mkdtempSync(path.join(OUT, 'chart-'));
+        await renderChart(path.join(dir, 'rendered.yaml'));
+        return JSON.parse(await run('trivy', ['config', '--quiet', '--format', 'json', dir]));
+    }],
+    'Checkov': ['IAC', async () => JSON.parse(await run('docker', ['run', '--rm', '-v', `${path.join(SHOP, 'helm')}:/helm:ro`,
+        'bridgecrew/checkov:3.3.0', '-d', '/helm', '--framework', 'helm', '-o', 'json'], [0, 1]))],
+};
+const scanFile = (dir, tool) => path.join(dir, `scan-${tool.replace(' ', '-')}.json`);
+
+async function scan(tool) {
+    if (!TOOLS[tool]) throw new Error(`unknown tool ${tool}; choose from ${Object.keys(TOOLS).join(', ')}`);
+    const [scanType, fn] = TOOLS[tool];
+    await emit('scan.stage', { tool, status: 'running' });
+    try {
+        const findings = mapVulnerabilities({ language: 'JS', scanType }, await fn());
+        await emit('scan.stage', { tool, status: 'done', findings: findings.length });
+        console.log(`${tool}: ${findings.length} findings`);
+        return findings;
+    } catch (e) {
+        await emit('scan.stage', { tool, status: 'failed' }).catch(() => {}); // the scanner's own error matters more
+        throw e;
+    }
+}
+
+// a scanner without a result file stops the run: a missing scan must not look like a clean one
+const loadScans = (dir) => Object.keys(TOOLS).flatMap(tool => JSON.parse(fs.readFileSync(scanFile(dir, tool), 'utf8')));
+
+async function deploymentContext() {
+    const manifest = await renderChart(path.join(OUT, 'rendered.yaml'));
+    const tf = await run('node', [path.join(ROOT, 'app/scripts/terraform-context.js'), '--tf', path.join(SHOP, 'infra/terraform'), '--service', SERVICE, '--helm', manifest]);
+    return { iacManifest: fs.readFileSync(manifest, 'utf8'), terraformControls: JSON.parse(tf).controls };
 }
 
 async function decide({ findings, ...context }) {
@@ -101,7 +169,7 @@ async function decide({ findings, ...context }) {
 async function suggestFixes(response) {
     const held = response.detailedDecisions.filter(d => d.decision === 'Hold' && d.vulnerability.scanType === 'SAST').map(d => d.vulnerability);
     if (!held.length) return;
-    const fixes = await api('/predict', { scanId: `${scanId}-fix`, repositoryName: SERVICE, algorithm: 'rf', vulnerabilities: held, contextMode: 'off', enableSlm: true });
+    const fixes = await api('/predict', { scanId: `${scanId}-fix`, repositoryName: SERVICE, algorithm: 'rf', vulnerabilities: held, contextMode: 'off', enableSlm: true, adviceFor: scanId });
     fs.writeFileSync(path.join(OUT, 'fixes.json'), JSON.stringify(fixes, null, 1));
     say('\n### Suggested fixes for held code findings\nAdvice from a small language model. Not applied, and `VERIFIED` means the automatic checks passed, not that a person reviewed it.\n');
     fixes.detailedDecisions.filter(d => d.remediation).forEach(({ vulnerability: v, remediation: m }) =>
@@ -112,10 +180,17 @@ const summary = [];
 const say = (line) => { console.log(line); summary.push(line); };
 
 async function main() {
-    if (!scanId || (mode !== 'label' && !image)) throw new Error('usage: gate.js baseline|gate|label --image REF --scan-id ID [--baseline-id ID]');
+    const usage = 'usage: gate.js scan|baseline|gate|label|event --scan-id ID [--image REF] [--tool NAME] [--baseline-id ID] [--scans DIR] [--stage NAME --data JSON]';
+    if (!['scan', 'baseline', 'gate', 'label', 'event'].includes(mode) || !scanId) throw new Error(usage);
+    if (['scan', 'baseline', 'gate'].includes(mode) && !image) throw new Error(usage);
     if (!['off', 'explain', 'fix'].includes(SLM)) throw new Error('SLM must be off, explain or fix');
     fs.mkdirSync(OUT, { recursive: true });
 
+    if (mode === 'event') return emit(arg('stage'), JSON.parse(arg('data') || '{}'));
+    if (mode === 'scan') {
+        const tool = arg('tool'), findings = await scan(tool);
+        return fs.writeFileSync(scanFile(OUT, tool), JSON.stringify(findings));
+    }
     if (mode === 'label') {
         const held = JSON.parse(fs.readFileSync(path.join(OUT, 'response.json'), 'utf8')).detailedDecisions.filter(d => d.decision === 'Hold');
         await api('/vulnerability', { scanId, repositoryName: SERVICE, detailedDecisions: held.map(d => ({ ...d, userDecision: 'Ignore' })) });
@@ -123,25 +198,32 @@ async function main() {
         console.log(`${held.length} held findings stored as accepted; the models are retraining.`);
         return;
     }
-    if (mode !== 'baseline' && mode !== 'gate') throw new Error(`unknown mode ${mode}`);
 
-    fs.readdirSync(OUT).forEach(f => fs.rmSync(path.join(OUT, f))); // an earlier run's result must never pass for this one's
-    await emit('scan.start', { service: SERVICE, language: 'js', helm: mode === 'gate' });
-    const response = await decide(mode === 'baseline' ? { findings: await scanImage() } : await scanAll());
+    const scans = scansDir && loadScans(scansDir); // read before out/ is emptied
+    fs.readdirSync(OUT).forEach(f => fs.rmSync(path.join(OUT, f), { recursive: true })); // an earlier run's result must never pass for this one's
+    if (!scans) await emit('scan.start', { service: SERVICE, kind: mode }); // in GitHub Actions the first job sends it
+    const context = await deploymentContext();
+    const response = await decide({ findings: scans || (await Promise.all(Object.keys(TOOLS).map(scan))).flat(), ...context });
     const { totalFindings, holdCount } = response.triageSummary;
 
     if (mode === 'baseline') {
-        say(`Build-time baseline \`${scanId}\`: ${totalFindings} known vulnerabilities in the image.`);
+        const sca = response.detailedDecisions.filter(d => d.vulnerability.scanType === 'SCA').length;
+        say(`Build-time baseline \`${scanId}\`: ${totalFindings} findings, ${sca} of them known vulnerabilities in the image. The gate would hold ${holdCount}; before production this is a report, not a block.`);
     } else {
         say(`## Gate decision: ${response.overallRecommendation === 'Deploy' ? 'DEPLOY' : 'HOLD'}`);
         say(`${holdCount} of ${totalFindings} findings are held. Scan \`${scanId}\`, image \`${image}\`.\n`);
         if (baselineId) {
             const drift = await api('/compare', { uatScanId: scanId, devScanId: baselineId, repositoryName: SERVICE });
-            const fresh = drift.newVulnerabilities.filter(v => v.scanType === 'SCA');
+            const isPackage = v => v.scanType === 'SCA';
+            const fresh = drift.newVulnerabilities.filter(isPackage), known = drift.persistingVulnerabilities.filter(isPackage), gone = drift.fixedVulnerabilities.filter(isPackage);
+            const serious = fresh.filter(v => ['HIGH', 'CRITICAL'].includes(v.severity));
             // an unknown baseline would report every finding as drift
-            if (!drift.persistingVulnerabilities.length && !drift.fixedVulnerabilities.length) say(`Vulnerability drift: no stored findings for baseline \`${baselineId}\`, so drift cannot be told apart from old findings.\n`);
-            else say(`Vulnerability drift since the build: **${fresh.length} new** dependency findings, ${fresh.filter(v => ['HIGH', 'CRITICAL'].includes(v.severity)).length} High or Critical.\n`);
-            fresh.slice(0, 20).forEach(v => say(`- ${v.severity} ${v.cveId || ''} ${v.vulnerabilityName}`));
+            const comparable = known.length + gone.length > 0;
+            if (!comparable) say(`Vulnerability drift: no stored findings for baseline \`${baselineId}\`, so drift cannot be told apart from old findings.\n`);
+            else say(`Vulnerability drift since the build: **${fresh.length} new** dependency findings, ${serious.length} High or Critical.\n`);
+            await emit('drift', { baselineId, baselineAt: drift.devScannedAt, comparable, fresh: fresh.length, serious: serious.length, known: known.length, gone: gone.length,
+                items: fresh.slice(0, 50).map(v => ({ severity: v.severity, id: v.cveId, name: v.vulnerabilityName.slice(0, 160) })) });
+            if (comparable) fresh.slice(0, 20).forEach(v => say(`- ${v.severity} ${v.cveId || ''} ${v.vulnerabilityName}`));
         }
         say('\n| Held finding | Layer | Scanner severity | In this deployment |\n|---|---|---|---|');
         response.detailedDecisions.filter(d => d.decision === 'Hold').slice(0, 40).forEach(({ vulnerability: v }) =>
@@ -149,6 +231,7 @@ async function main() {
         if (SLM === 'fix') await suggestFixes(response);
         fs.writeFileSync(path.join(OUT, 'report.pdf'), await api('/report', { scanId, repositoryName: SERVICE }, { raw: true }));
     }
+    fs.writeFileSync(path.join(OUT, 'summary.md'), summary.join('\n') + '\n');
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `decision=${response.overallRecommendation}\n`);
 }

@@ -2,22 +2,22 @@
 
 A runnable demo of **ASVA (Automated Security Vulnerability Assessment)**: a security gate that scans an artifact again when it is *promoted* to production, not only when it is built. An image that was clean on build day can be vulnerable on release day, because new vulnerabilities are published in between ("vulnerability drift").
 
-Everything runs on GitHub Actions and one free-tier Google Cloud VM.
+Everything runs on GitHub Actions and one private GKE Autopilot cluster.
 
 > `demo-shop/` is **vulnerable on purpose**. Never expose it.
 
 ```
- GitHub Actions                                         Google Cloud (free tier)
-┌─────────────────────────────────────────────┐       ┌──────────────────────────────┐
-│ Build UAT   build image ─ push uat-N ───────┼──────►│ Artifact Registry            │
-│             scan ─ store baseline ──────────┼─┐     │                              │
-│                                             │ │ SSH │ e2-micro VM, no public ports │
-│ Tag Promote scan the same digest again      │ ├─via─►  ASVA API + dashboard        │
-│             (Snyk, Trivy, Checkov)          │ │ IAP │  PostgreSQL                  │
-│             DEPLOY ─► promote               │ │     │                              │
-│             HOLD ─► a person accepts ─► promote │   │ Cloud Storage: PDF reports   │
-│ (optional small language model on runner) ──┼─┘     └──────────────────────────────┘
-└─────────────────────────────────────────────┘
+ GitHub Actions
+ Release       Build ─► six scanners ─► Baseline (report only) ─► Dev ─► SIT ─► UAT
+                                                                 sha-…  v1.0.N  v1.0.N-uat
+ Tag Promote   Start ─► six scanners again ─► Gate ─ DEPLOY ───────────────► Production
+ (days later)           on the same digest     └──── HOLD ─► GitHub Issue ─►  v1.0.N-prod
+                                                             /approve or /reject
+      │ keyless login, kubectl port-forward
+      ▼
+ GKE cluster, private nodes, no public address
+   namespace asva                 ASVA API + dashboard, PostgreSQL, language model (off by default)
+   namespaces dev sit uat prod    the demo service
 ```
 
 | Path | What it is |
@@ -25,12 +25,16 @@ Everything runs on GitHub Actions and one free-tier Google Cloud VM.
 | `app/` | The gate: API, decision engine, dashboard, database schema |
 | `demo-shop/` | The synthetic vulnerable service, with its Helm chart and Cloud Armor Terraform (read by the gate, never applied) |
 | `scripts/gate.js` | Runs the scanners, asks the gate, writes the summary. Any failure stops the promotion |
-| `terraform/` | VM, network, registry, bucket, keyless GitHub login, budget alert |
-| `.github/workflows/` | `CI`, `Deploy ASVA`, `Build UAT`, `Tag Promote` |
+| `scripts/approval.js` | Opens the issue and waits for a listed person to answer |
+| `k8s/` | The gate, its database and the four environments |
+| `terraform/` | Cluster, network, registry, bucket, keyless GitHub login, budget alert, and the first host of the gate (a VM, kept stopped) |
+| `.github/workflows/` | `CI`, `Deploy ASVA`, `Release`, `Tag Promote`, `Stop demo`; `scan` and `deploy` are shared parts |
+
+Scanners: SonarQube Community and Snyk Code (source), Snyk Container and Trivy (image), Trivy and Checkov (Helm chart).
 
 ## Set up
 
-You need `gcloud`, `terraform`, a Google Cloud project with billing, and a Snyk account.
+You need `gcloud`, `terraform`, `kubectl`, `helm`, a Google Cloud project with billing, and a Snyk account.
 
 **1. Infrastructure.** Every command names the account and project, so another active gcloud login is never used.
 
@@ -38,30 +42,37 @@ You need `gcloud`, `terraform`, a Google Cloud project with billing, and a Snyk 
 gcloud services enable cloudresourcemanager.googleapis.com --account=YOU@gmail.com --project=PROJECT   # once; wait a minute
 cp terraform/terraform.tfvars.example terraform/terraform.tfvars    # fill in
 export GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token --account=YOU@gmail.com)
-cd terraform && terraform init && terraform plan -out demo.tfplan && terraform apply demo.tfplan
-terraform output github_variables
+(cd terraform && terraform init && terraform plan -out demo.tfplan && terraform apply demo.tfplan && terraform output github_variables)
+
+# namespaces and read-only rights for the dashboard; the CI account may not create these
+export KUBECONFIG=$PWD/out/kubeconfig CLOUDSDK_CORE_ACCOUNT=YOU@gmail.com; mkdir -p out
+gcloud container clusters get-credentials asva-prod --region asia-southeast2 --dns-endpoint --project=PROJECT
+kubectl apply -f k8s/bootstrap.yaml
+for env in dev sit uat prod; do sed "s/\bENV\b/$env/g" k8s/environment.yaml | kubectl apply -f -; done
 ```
 
 If the token variable is empty, Terraform silently uses the machine's default credentials. Check it before you apply.
 
-**2. GitHub.** Create the repository with exactly the name in `github_repository`. It must be public for free required reviewers. Before the first push, in *Settings*:
+**2. GitHub.** Create the repository with exactly the name in `github_repository`. In *Settings > Secrets and variables > Actions*:
 
-- *Secrets and variables > Actions > Variables*: the five values from `terraform output github_variables`.
-- *Secrets*: `SNYK_TOKEN`.
-- *Environments*: create `risk-acceptance` and add yourself under *Required reviewers*. **Without a reviewer, a HOLD promotes by itself.**
+- *Variables*: the values from `terraform output github_variables`. Optional: `APPROVERS`, the GitHub logins that may accept a risk, comma separated. Default: the repository owner.
+- *Secrets*: `SNYK_TOKEN`. Without it, both Snyk jobs fail and nothing is released.
 
-**3. Start.** Push to `main`, or run `Deploy ASVA` and then `Build UAT`.
+**3. Start.** Run `Deploy ASVA`, then `Release`.
 
 ## Run the demo
 
-1. Run **Build UAT**. The summary shows the new tag, for example `uat-1`, and how many vulnerabilities were known that day.
-2. Run **Tag Promote** with that tag. The summary shows the decision, the drift since the build and the held findings.
-3. The demo service is always held. Approve `risk-acceptance` to continue: the same digest gets a `prod-` tag and is deployed to a temporary Kubernetes cluster.
-4. Open the dashboard: `.\scripts\tunnel.ps1 -Account YOU@gmail.com`, then <http://localhost:8080/dashboard>.
+1. Open the dashboard: `.\scripts\tunnel.ps1 -Account YOU@gmail.com`, then <http://localhost:8080/dashboard>. It follows the newest run live: the GitHub steps, the four environments, the scanners, the drift, the decision and the approval.
+2. Run **Release**. It builds one image, stores what the scanners know about it that day, and moves the same digest through Dev, SIT and UAT.
+3. Run **Tag Promote** with that version, for example `v1.0.1`. All scanners run again on the same digest.
+4. The demo service is always held. An issue opens; comment `/approve` or `/reject` within 30 minutes. After an approval the same digest is deployed to production.
+5. Run **Stop demo** when you are done. It also runs every night at 01:00 Jakarta time.
 
-To show real drift, build today and promote the same tag some days later.
+To show real drift, release today and promote the same version some days or weeks later.
 
-**Small language model.** `slm: explain` lets `llama3.2:3b` write the rationale for code findings. `slm: fix` also asks `qwen2.5-coder:3b` for patches. The model advises; it cannot release a held finding. On a laptop CPU, `fix` took about 9 minutes; `off` takes about 30 seconds.
+To show a run again without waiting, pick it under *Replay* on the dashboard. Durations on screen are the real ones; pauses longer than 10 seconds are shortened.
+
+**Small language model.** `slm: explain` lets `llama3.2:3b` write the rationale for code findings. `slm: fix` also asks `qwen2.5-coder:3b` for patches. The model runs in the cluster only during the run. The first use copies about 2 GB per model into the cluster. The model advises; it cannot release a held finding.
 
 **`record_label`.** Off by default. It stores every held finding as "accepted" and retrains the classifier. In a local test, one such run lowered the held findings of the next run from 61 to 2, so use it only to show learning. To undo it, delete the rows with `"engineerLabelled" = true` and call `GET /retrain`.
 
@@ -74,25 +85,23 @@ node scripts/gate.js baseline --image IMAGE --scan-id build-x
 SLM=explain node scripts/gate.js gate --image IMAGE --scan-id promote-x --baseline-id build-x
 ```
 
-## Stop and start
-
-```powershell
-gcloud compute instances stop  asva --zone=us-central1-a --account=YOU@gmail.com --project=PROJECT
-gcloud compute instances start asva --zone=us-central1-a --account=YOU@gmail.com --project=PROJECT
-```
-
-Stopping keeps the database, images and reports. After a start, wait two or three minutes for the gate to come up, then open the tunnel. The workflows need the VM to be running.
+`SLM=explain` needs the model: `bash scripts/start-slm.sh KUBE_CONTEXT llama3.2:3b`. Stop it afterwards.
 
 ## Cost and clean-up
 
-The design stays within the [Google Cloud free tier](https://docs.cloud.google.com/free/docs/free-cloud-features): one e2-micro and 30 GB standard disk in a US region, 0.5 GB of images, 5 GB of storage, 1 GB of outbound traffic a month. A second e2-micro in the same billing account, or many image versions, would cost money. The budget only sends e-mail; it does not stop anything.
+- The cluster fee (0.10 USD an hour) is covered by the [monthly GKE credit](https://cloud.google.com/kubernetes-engine/pricing) for **one** Autopilot or zonal cluster per billing account.
+- Pods are billed while they run. Every pod asks for little (0.05 to 0.1 CPU), and `Stop demo` sets everything to zero at night. The language model asks for 4 CPUs and 8 GB, only during a run that uses it.
+- The disks (1 + 1 + 10 GB) are billed also when everything is stopped.
+- Images are pulled from the US registry, which costs a little network traffic. More than 0.5 GB of images costs storage.
+- The budget only sends e-mail; it does not stop anything.
 
 `terraform destroy` removes everything, including the database. The login pool's name stays reserved for 30 days, so set a new `wif_pool_id` to build again.
 
 ## Known limits
 
-- The API has no login. It is protected only by having no public ports.
+- The API has no login. It is protected only by having no public address, and by a network policy that keeps the other namespaces out.
 - Terraform state is a local file.
-- "Production" is a temporary cluster on the runner, because GKE nodes are not free.
-- The gate credits the Cloud Armor firewall described in `demo-shop/infra/terraform` and lowers some code findings because of it. The temporary cluster has no Cloud Armor, so this shows how the gate reasons, not that the deployed demo is protected.
+- The baseline does not block, although the gate would hold it. The demo service is vulnerable on purpose and would never leave Dev.
+- Pull requests run the tests but not the scanners: the cloud login works only from `main`.
+- The gate credits the Cloud Armor firewall and the Ingress described in the demo's chart and Terraform and lowers some code findings because of them. In this cluster nothing implements them, so this shows how the gate reasons, not that the deployed demo is protected.
 - `VERIFIED` on a suggested fix means automatic checks passed. In our test the model "fixed" the server-side request forgery finding with invented code that does not match the service, and it was still marked `VERIFIED`.

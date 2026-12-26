@@ -1,4 +1,4 @@
-# ASVA DEMO SERVICE: intentionally vulnerable. Runs only in the throwaway kind cluster of promote.yaml.
+# ASVA DEMO SERVICE: intentionally vulnerable. Runs only in the private GKE cluster.
 FROM node:20-alpine
 WORKDIR /app
 COPY package*.json ./

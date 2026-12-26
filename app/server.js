@@ -10,6 +10,7 @@ const handleVulnerability = require('./routes/vulnerability');
 const handleReport = require('./routes/report');
 const handleCompare = require('./routes/compare');
 const handleBenchmark = require('./routes/benchmark');
+const handleEnvironments = require('./routes/environments');
 const events = require('./utils/events');
 const fs = require('fs');
 const path = require('path');
@@ -30,6 +31,8 @@ const server = http.createServer((req, res) => {
         events.handleRuns(req, res);
     } else if (pathname === '/events/replay' && req.method === 'POST') {
         events.handleReplay(req, res, searchParams);
+    } else if (pathname === '/environments' && req.method === 'GET') {
+        handleEnvironments(req, res);
     } else if (req.url === '/predict' && req.method === 'POST') {
         handlePredict(req, res);
     } else if (req.url === '/health' && req.method === 'GET') {
