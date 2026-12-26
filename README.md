@@ -87,6 +87,19 @@ SLM=explain node scripts/gate.js gate --image IMAGE --scan-id promote-x --baseli
 
 `SLM=explain` needs the model: `bash scripts/start-slm.sh KUBE_CONTEXT llama3.2:3b`. Stop it afterwards.
 
+## Status (26 December 2026)
+
+| Part | Tested |
+|---|---|
+| `CI`, `Deploy ASVA`, `Stop demo`, keyless login | Yes, on GitHub |
+| Baseline and gate with all six scanners against the cluster | Yes, from a laptop: 262 findings, 76 held, HOLD, 121 s |
+| Drift comparison | Yes, with planted drift: two findings were removed from the baseline and exactly those two were reported as new. Real drift has not been measured here |
+| A failed scanner or a missing result stops the run | Yes |
+| Approval by issue | Only against a fake GitHub (`scripts/test-approval.js`) |
+| `Release` | Build only; the first run stopped at Snyk because `SNYK_TOKEN` was not set |
+| `Tag Promote` on GitHub, deployment to production | Not yet |
+| Language model in the cluster | It starts and answers the gate with a small test model; a full `slm` run not yet |
+
 ## Cost and clean-up
 
 - The cluster fee (0.10 USD an hour) is covered by the [monthly GKE credit](https://cloud.google.com/kubernetes-engine/pricing) for **one** Autopilot or zonal cluster per billing account.
