@@ -41,7 +41,11 @@ const isCritical = (item) => item.severity === 'CRITICAL' || effectiveSeverity(i
 
 // Engineers are asked only about held findings, so labels say nothing about severities that were never held:
 // without this, one stored refusal (only Hold labels) would hold every Low finding too.
-const neverLabelled = (item) => { const seen = getModels().severities; return !!seen && !seen.has(effectiveSeverity(item)); };
+// And a held kind of finding is released only when approvals outnumber refusals for it: on a tie the forest is a coin flip.
+const failsafeRules = (item) => {
+    const { severities, refusalLead } = getModels();
+    return !!severities && (!severities.has(effectiveSeverity(item)) || (failsafe(item) === 'Hold' && refusalLead[clusterKey(item)] >= 0));
+};
 
 function fallback(item) {
     const cluster = (getModels().clusters || {})[clusterKey(item)];
@@ -155,7 +159,7 @@ function buildRandomForest(dataset, attributes, numTrees) {
 
 function predict(tree, newItem) {
     if (isCritical(newItem)) return 'Hold';
-    if (neverLabelled(newItem)) return failsafe(newItem);
+    if (failsafeRules(newItem)) return failsafe(newItem);
     if (tree === null) {
         console.log("Cold-Start (predict): Model is null (still initializing).");
         return failsafe(newItem);
@@ -180,7 +184,7 @@ function predict(tree, newItem) {
 
 function predictWithRandomForest(forest, newItem) {
     if (isCritical(newItem)) return 'Hold';
-    if (neverLabelled(newItem)) return failsafe(newItem);
+    if (failsafeRules(newItem)) return failsafe(newItem);
     if (forest === null) {
         console.log("Cold-Start (RF): Model is null (still initializing).");
         return failsafe(newItem);
@@ -232,6 +236,8 @@ async function trainAndLoadModels() {
             console.log("Random Forest model built.");
             newModels.clusters = buildClusters(data);
             newModels.severities = new Set(data.map(effectiveSeverity));
+            newModels.refusalLead = {};
+            data.forEach(d => { const k = clusterKey(d); newModels.refusalLead[k] = (newModels.refusalLead[k] || 0) + (d[targetAttribute] === 'Hold' ? 1 : -1); });
             console.log(`Built ${Object.keys(newModels.clusters).length} (language, scanType, severity) clusters.`);
         }
 

@@ -75,7 +75,7 @@ To show a run again without waiting, pick it under *Replay* on the dashboard. Du
 
 **Small language model.** `slm: explain` lets `llama3.2:3b` write the rationale for code findings. `slm: fix` also asks `qwen2.5-coder:3b` for patches. The model runs in the cluster only during the run. The first use copies about 2 GB per model into the cluster. The model advises; it cannot release a held finding.
 
-**`record_label`.** Off by default. It stores your answer for every held finding and retrains the classifier: `/approve` as `Ignore`, `/reject` as `Hold`. No answer in time stores nothing. In a local test, one approval lowered the held findings of the next run from 61 to 2, so use it only to show learning. To undo it, delete the rows with `"engineerLabelled" = true` and call `GET /retrain`.
+**Learning from your answers.** Every answer is stored as a training label for all held findings of that run, and the classifier is retrained: `/approve` as `Ignore`, `/reject` as `Hold`. No answer in time stores nothing. A High finding is released only when approvals outnumber refusals for its kind (language, layer, severity); a Critical finding is always held. So after more approvals than refusals the next run holds far fewer findings. To start again, delete the rows with `"engineerLabelled" = true` and call `GET /retrain`.
 
 ## Run the gate from a laptop
 
@@ -100,7 +100,7 @@ SLM=explain node scripts/gate.js gate --image IMAGE --scan-id promote-x --baseli
 | `Tag Promote` up to the decision | Yes, on GitHub: 262 findings, 76 held, HOLD, no new findings minutes after the build |
 | Approval by issue | `/reject` on GitHub: the promotion stopped. `/approve` and the timeout only against a fake GitHub (`scripts/test-approval.js`) |
 | Deployment to production after an approval | Not yet |
-| Decision stored as training labels | The first refusal was stored from the laptop: 76 labels, model retrained, same gate result. The GitHub job (`record_label`) has not run yet |
+| Decision stored as training labels | The first refusal was stored from the laptop: 76 labels, model retrained, same gate result. The GitHub job has not run yet |
 | Language model in the cluster | It starts and answers the gate with a small test model; a full `slm` run not yet |
 
 ## Cost and clean-up

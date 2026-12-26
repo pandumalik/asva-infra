@@ -10,10 +10,6 @@ on:
         description: Small language model in the cluster (explain adds minutes, fix adds many)
         type: choice
         options: ["off", explain, fix]
-      record_label:
-        description: Store the answer (approve or reject) for the held findings as training labels and retrain
-        type: boolean
-        default: false
 permissions:
   contents: read
   id-token: write
@@ -103,7 +99,7 @@ jobs:
     name: Store the decision as training labels
     needs: approval
     # a refusal is a decision too and fails the approval job on purpose; no answer in time is not a decision
-    if: ${{ !cancelled() && inputs.record_label && contains(fromJSON('["approved", "rejected"]'), needs.approval.outputs.answer) }}
+    if: ${{ !cancelled() && contains(fromJSON('["approved", "rejected"]'), needs.approval.outputs.answer) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
