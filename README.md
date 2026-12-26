@@ -74,6 +74,15 @@ node scripts/gate.js baseline --image IMAGE --scan-id build-x
 SLM=explain node scripts/gate.js gate --image IMAGE --scan-id promote-x --baseline-id build-x
 ```
 
+## Stop and start
+
+```powershell
+gcloud compute instances stop  asva --zone=us-central1-a --account=YOU@gmail.com --project=PROJECT
+gcloud compute instances start asva --zone=us-central1-a --account=YOU@gmail.com --project=PROJECT
+```
+
+Stopping keeps the database, images and reports. After a start, wait two or three minutes for the gate to come up, then open the tunnel. The workflows need the VM to be running.
+
 ## Cost and clean-up
 
 The design stays within the [Google Cloud free tier](https://docs.cloud.google.com/free/docs/free-cloud-features): one e2-micro and 30 GB standard disk in a US region, 0.5 GB of images, 5 GB of storage, 1 GB of outbound traffic a month. A second e2-micro in the same billing account, or many image versions, would cost money. The budget only sends e-mail; it does not stop anything.
