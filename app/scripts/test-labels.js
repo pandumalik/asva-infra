@@ -22,6 +22,7 @@ const decide = async (labels) => {
     assert.deepStrictEqual(await decide([]), ['Ignore', 'Ignore', 'Hold', 'Hold']);
     assert.deepStrictEqual(await decide(label('Hold')), ['Ignore', 'Ignore', 'Hold', 'Hold'], 'a refusal must not hold Low and Medium');
     assert.deepStrictEqual(await decide(label('Ignore')), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'an approval releases High, never Critical');
+    assert.strictEqual(predictWithRandomForest(getModels().rf, finding('HIGH', 'SAST')), 'Hold', 'an approval of SCA and IAC findings says nothing about SAST');
     // opposite answers for the same findings: repeated, because the forest is random
     for (let i = 0; i < 20; i++) assert.deepStrictEqual(await decide([...label('Hold'), ...label('Ignore')]), ['Ignore', 'Ignore', 'Hold', 'Hold'], 'a tie releases nothing');
     assert.deepStrictEqual(await decide([...label('Hold'), ...label('Ignore'), ...label('Ignore'), ...label('Ignore')]), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'a clear majority of approvals releases High');

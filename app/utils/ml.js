@@ -41,10 +41,10 @@ const isCritical = (item) => item.severity === 'CRITICAL' || effectiveSeverity(i
 
 // Engineers are asked only about held findings, so labels say nothing about severities that were never held:
 // without this, one stored refusal (only Hold labels) would hold every Low finding too.
-// And a held kind of finding is released only when approvals outnumber refusals for it: on a tie the forest is a coin flip.
+// And a held kind of finding is released only when approvals outnumber refusals for it: on a tie the forest is a coin flip, and a kind nobody answered yet has no lead at all.
 const failsafeRules = (item) => {
     const { severities, refusalLead } = getModels();
-    return !!severities && (!severities.has(effectiveSeverity(item)) || (failsafe(item) === 'Hold' && refusalLead[clusterKey(item)] >= 0));
+    return !!severities && (!severities.has(effectiveSeverity(item)) || (failsafe(item) === 'Hold' && !(refusalLead[clusterKey(item)] < 0)));
 };
 
 function fallback(item) {
