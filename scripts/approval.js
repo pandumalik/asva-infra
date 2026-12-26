@@ -48,6 +48,7 @@ async function main() {
         if (answer) { decision = answer.body.trim() === '/approve' ? 'approved' : 'rejected'; by = answer.user.login; }
     }
     decision = decision || 'expired';
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `answer=${decision}\n`);
     emit({ status: decision, by, url: issue.html_url });
     const text = decision === 'expired' ? `No decision within ${minutes} minutes: the promotion is stopped.` : `Risk ${decision === 'approved' ? 'accepted' : 'refused'} by \`${by}\`.`;
     await github('POST', `issues/${issue.number}/comments`, { body: text });

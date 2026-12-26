@@ -11,7 +11,7 @@ on:
         type: choice
         options: ["off", explain, fix]
       record_label:
-        description: After an approval, store the held findings as accepted and retrain
+        description: Store the answer (approve or reject) for the held findings as training labels and retrain
         type: boolean
         default: false
 permissions:
@@ -77,12 +77,15 @@ jobs:
     if: needs.gate.outputs.decision == 'Hold'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      answer: ${{ steps.ask.outputs.answer }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/asva
       - uses: actions/download-artifact@v8
         with: { name: asva-result, path: out }
       - name: Wait for /approve or /reject in the issue
+        id: ask
         env:
           GITHUB_TOKEN: ${{ github.token }}
           APPROVERS: ${{ vars.APPROVERS || github.repository_owner }}
@@ -98,12 +101,13 @@ jobs:
 
   learn:
     name: Store the decision as training labels
-    needs: [gate, approval, production]
-    if: inputs.record_label && needs.gate.outputs.decision == 'Hold'
+    needs: approval
+    # a refusal is a decision too and fails the approval job on purpose; no answer in time is not a decision
+    if: ${{ !cancelled() && inputs.record_label && contains(fromJSON('["approved", "rejected"]'), needs.approval.outputs.answer) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/asva
       - uses: actions/download-artifact@v8
         with: { name: asva-result, path: out }
-      - run: node scripts/gate.js label --scan-id "$SCAN_ID"
+      - run: node scripts/gate.js label --scan-id "$SCAN_ID" --decision "${{ needs.approval.outputs.answer }}"

@@ -75,7 +75,7 @@ To show a run again without waiting, pick it under *Replay* on the dashboard. Du
 
 **Small language model.** `slm: explain` lets `llama3.2:3b` write the rationale for code findings. `slm: fix` also asks `qwen2.5-coder:3b` for patches. The model runs in the cluster only during the run. The first use copies about 2 GB per model into the cluster. The model advises; it cannot release a held finding.
 
-**`record_label`.** Off by default. It stores every held finding as "accepted" and retrains the classifier. In a local test, one such run lowered the held findings of the next run from 61 to 2, so use it only to show learning. To undo it, delete the rows with `"engineerLabelled" = true` and call `GET /retrain`.
+**`record_label`.** Off by default. It stores your answer for every held finding and retrains the classifier: `/approve` as `Ignore`, `/reject` as `Hold`. No answer in time stores nothing. In a local test, one approval lowered the held findings of the next run from 61 to 2, so use it only to show learning. To undo it, delete the rows with `"engineerLabelled" = true` and call `GET /retrain`.
 
 ## Run the gate from a laptop
 

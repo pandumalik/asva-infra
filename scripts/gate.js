@@ -3,7 +3,7 @@
 //   node scripts/gate.js scan     --tool NAME --image REF --scan-id ID         one scanner, result in out/ (GitHub runs them as parallel jobs)
 //   node scripts/gate.js baseline --image REF --scan-id ID [--scans DIR]       scan at build time and store the result
 //   node scripts/gate.js gate     --image REF --scan-id ID --baseline-id ID [--scans DIR]   full gate at promotion, plus drift since the build
-//   node scripts/gate.js label    --scan-id ID                                 store the engineer's acceptance as training labels
+//   node scripts/gate.js label    --scan-id ID --decision approved|rejected    store the engineer's answer as training labels
 //   node scripts/gate.js event    --scan-id ID --stage NAME --data JSON        one line for the dashboard
 // --scans DIR takes the results of earlier "scan" runs; without it every scanner runs here.
 // Env: ASVA_URL (default http://localhost:8080), SLM=off|explain|fix (default off)
@@ -180,7 +180,7 @@ const summary = [];
 const say = (line) => { console.log(line); summary.push(line); };
 
 async function main() {
-    const usage = 'usage: gate.js scan|baseline|gate|label|event --scan-id ID [--image REF] [--tool NAME] [--baseline-id ID] [--scans DIR] [--stage NAME --data JSON]';
+    const usage = 'usage: gate.js scan|baseline|gate|label|event --scan-id ID [--image REF] [--tool NAME] [--baseline-id ID] [--scans DIR] [--decision approved|rejected] [--stage NAME --data JSON]';
     if (!['scan', 'baseline', 'gate', 'label', 'event'].includes(mode) || !scanId) throw new Error(usage);
     if (['scan', 'baseline', 'gate'].includes(mode) && !image) throw new Error(usage);
     if (!['off', 'explain', 'fix'].includes(SLM)) throw new Error('SLM must be off, explain or fix');
@@ -192,10 +192,12 @@ async function main() {
         return fs.writeFileSync(scanFile(OUT, tool), JSON.stringify(findings));
     }
     if (mode === 'label') {
+        const label = { approved: 'Ignore', rejected: 'Hold' }[arg('decision')];
+        if (!label) throw new Error(usage);
         const held = JSON.parse(fs.readFileSync(path.join(OUT, 'response.json'), 'utf8')).detailedDecisions.filter(d => d.decision === 'Hold');
-        await api('/vulnerability', { scanId, repositoryName: SERVICE, detailedDecisions: held.map(d => ({ ...d, userDecision: 'Ignore' })) });
+        await api('/vulnerability', { scanId, repositoryName: SERVICE, detailedDecisions: held.map(d => ({ ...d, userDecision: label })) });
         await api('/retrain');
-        console.log(`${held.length} held findings stored as accepted; the models are retraining.`);
+        console.log(`${held.length} held findings stored as ${label}; the models are retraining.`);
         return;
     }
 

@@ -14,7 +14,7 @@ jobs:
         with: { node-version: 20 }
       - run: npm ci --omit=dev
         working-directory: app
-      - run: node scripts/test-context.js && node scripts/test-scoring.js
+      - run: node scripts/test-context.js && node scripts/test-scoring.js && node scripts/test-labels.js
         working-directory: app
       - run: node --check scripts/gate.js && node scripts/test-approval.js
       - uses: hashicorp/setup-terraform@v4
