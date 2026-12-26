@@ -98,9 +98,9 @@ SLM=explain node scripts/gate.js gate --image IMAGE --scan-id promote-x --baseli
 | A failed scanner or a missing result stops the run | Yes |
 | `Release` | Yes, on GitHub: `v1.0.4` built, scanned and moved through Dev, SIT and UAT in about 8 minutes |
 | `Tag Promote` up to the decision | Yes, on GitHub: 262 findings, 76 held, HOLD, no new findings minutes after the build |
-| Approval by issue | `/reject` on GitHub: the promotion stopped. `/approve` and the timeout only against a fake GitHub (`scripts/test-approval.js`) |
-| Deployment to production after an approval | Not yet |
-| Decision stored as training labels | The first refusal was stored from the laptop: 76 labels, model retrained, same gate result. The GitHub job has not run yet |
+| Approval by issue | Yes, on GitHub: `/approve` once and `/reject` twice. The timeout only against a fake GitHub (`scripts/test-approval.js`) |
+| Deployment to production after an approval | Yes, on GitHub: the same image as in UAT. After a later refusal, production kept running it |
+| Decision stored as training labels | Yes, on GitHub for a refusal: 76 labels stored and the model retrained. The same step for an approval was run from the laptop |
 | Language model in the cluster | It starts and answers the gate with a small test model; a full `slm` run not yet |
 
 ## Cost and clean-up
