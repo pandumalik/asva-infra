@@ -1,0 +1,24 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 20 }
+      - run: npm ci --omit=dev
+        working-directory: app
+      - run: node scripts/test-context.js && node scripts/test-scoring.js
+        working-directory: app
+      - run: node --check scripts/gate.js
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform fmt -check && terraform init -backend=false -input=false && terraform validate
+        working-directory: terraform
+      - run: helm lint demo-shop/helm
+      - run: docker build app && docker build demo-shop

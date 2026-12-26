@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app: {{ .Release.Name }} }
+    spec:
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          ports:
+            - containerPort: 8080
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+          # Intentionally no resource limits, probes or seccomp profile, so the IaC scanners also report findings
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  {{- if .Values.cloudArmorPolicy }}
+  annotations:
+    # GKE attaches the BackendConfig (and its Cloud Armor policy) only to Services that name it
+    cloud.google.com/backend-config: '{"default": "{{ .Release.Name }}-backend"}'
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector: { app: {{ .Release.Name }} }
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-egress
+spec:
+  podSelector:
+    matchLabels: { app: {{ .Release.Name }} }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app: mysql } }

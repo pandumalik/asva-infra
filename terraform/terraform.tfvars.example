@@ -1,0 +1,4 @@
+project_id        = "my-personal-project"
+billing_account   = "XXXXXX-XXXXXX-XXXXXX"
+budget_amount     = "15000" # in the billing account's currency (IDR here, about 1 USD)
+github_repository = "owner/asva-infra"

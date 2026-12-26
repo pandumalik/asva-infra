@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASVA Gate Monitor</title>
+<style>
+:root {
+  --bg: #0f1216; --panel: #171b21; --panel2: #1e232b; --line: #2a313b;
+  --text: #e6e9ee; --muted: #8b95a3; --accent: #5aa9ff;
+  --hold: #ff5d5d; --ok: #3ecf8e; --warn: #ffb547; --info: #9b8cff;
+  --crit: #ff3b6b; --high: #ff7a45; --med: #ffb547; --low: #6cc4ff;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+h1 { font-size: 18px; margin: 0; letter-spacing: .3px; }
+h1 span { color: var(--muted); font-weight: 400; }
+.meta { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.meta b { color: var(--text); font-weight: 600; }
+.spacer { flex: 1; }
+.verdict { font-weight: 700; font-size: 18px; padding: 6px 18px; border-radius: 6px; border: 2px solid var(--line); color: var(--muted); min-width: 120px; text-align: center; }
+.verdict.Hold { color: var(--hold); border-color: var(--hold); background: #ff5d5d14; }
+.verdict.Deploy { color: var(--ok); border-color: var(--ok); background: #3ecf8e14; }
+.verdict.running { color: var(--accent); border-color: var(--accent); }
+.mode { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px; background: var(--panel2); color: var(--muted); }
+.mode.live { color: var(--ok); } .mode.replay { color: var(--info); }
+.controls { display: flex; gap: 8px; align-items: center; }
+select, button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; }
+button { cursor: pointer; } button:hover { border-color: var(--accent); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+main { padding: 20px 24px 40px; display: grid; gap: 20px; }
+
+.pipeline { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.stage { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; position: relative; min-height: 132px; }
+.stage .n { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; }
+.stage h3 { margin: 2px 0 8px; font-size: 15px; }
+.stage .st { position: absolute; top: 12px; right: 12px; font-size: 11px; color: var(--muted); font-family: var(--mono); }
+.stage.running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.stage.running .st { color: var(--accent); }
+.stage.done .st { color: var(--ok); }
+.stage.skipped { opacity: .55; }
+.kv { display: flex; justify-content: space-between; font-size: 13px; padding: 1px 0; }
+.kv span:first-child { color: var(--muted); }
+.kv b { font-family: var(--mono); font-weight: 600; }
+.tool { display: flex; justify-content: space-between; font-size: 13px; font-family: var(--mono); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--line); }
+.dot.running { background: var(--accent); animation: pulse 1s infinite; }
+.dot.done { background: var(--ok); } .dot.skipped { background: var(--muted); }
+@keyframes pulse { 50% { opacity: .3; } }
+
+.share { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.share .bar { display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: var(--panel2); margin-top: 8px; }
+.share .bar div { display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #0f1216; transition: width .4s; white-space: nowrap; overflow: hidden; }
+.share .legend { color: var(--muted); font-size: 12px; margin-top: 6px; }
+
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+section.panel h2 { font-size: 15px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+section.panel h2 small { color: var(--muted); font-weight: 400; font-size: 12px; }
+.empty { color: var(--muted); font-style: italic; padding: 8px 0; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.chip { font-size: 12px; padding: 3px 8px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); }
+.chip b { color: var(--accent); }
+
+.card { background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; animation: in .35s ease-out; }
+.card.full { border-left-color: var(--ok); } .card.partial { border-left-color: var(--warn); }
+@keyframes in { from { opacity: 0; transform: translateY(6px); } }
+.card .title { font-weight: 600; margin-bottom: 4px; word-break: break-word; }
+.card .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.evidence { font-family: var(--mono); font-size: 12px; background: #0b0e12; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; margin-top: 6px; color: #b5e3c3; word-break: break-all; }
+.why { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.rec { font-size: 12px; color: var(--text); margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--accent); }
+
+.sev { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 4px; color: #0f1216; }
+.sev.CRITICAL { background: var(--crit); } .sev.HIGH { background: var(--high); }
+.sev.MEDIUM { background: var(--med); } .sev.LOW { background: var(--low); }
+.sev.old { text-decoration: line-through; opacity: .55; }
+.badge { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 4px; border: 1px solid currentColor; }
+.badge.full, .badge.VERIFIED, .badge.Ignore { color: var(--ok); }
+.badge.partial { color: var(--warn); } .badge.none { color: var(--muted); }
+.badge.Hold, .badge.ESCALATE_HUMAN { color: var(--hold); }
+
+.tablewrap { max-height: 520px; overflow: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 6px; position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+td { padding: 6px; border-bottom: 1px solid #222832; vertical-align: top; }
+td.name { word-break: break-word; }
+tr.Hold td:first-child { box-shadow: 3px 0 0 var(--hold) inset; }
+.filter { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+
+.patch { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; overflow: hidden; animation: in .35s ease-out; }
+.patch .head { padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); }
+.patch .head .t { font-weight: 600; flex: 1; min-width: 200px; word-break: break-word; }
+.patch pre { margin: 0; padding: 10px 12px; font: 12px/1.5 var(--mono); max-height: 280px; overflow: auto; white-space: pre; }
+.patch pre .a { color: var(--ok); } .patch pre .d { color: var(--hold); } .patch pre .h { color: var(--info); }
+.patch .reason { padding: 6px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.spinner { color: var(--accent); font-family: var(--mono); font-size: 12px; }
+
+@media (max-width: 1100px) { .pipeline { grid-template-columns: repeat(2, 1fr); } .cols { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { header, main { padding-left: 16px; padding-right: 16px; } .pipeline { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ASVA <span>· promotion-time security gate</span></h1>
+  <div class="meta">service <b id="svc">—</b> · scan <b id="scan">—</b> · <b id="elapsed">0.0 s</b></div>
+  <span class="mode live" id="mode">LIVE</span>
+  <div class="spacer"></div>
+  <div class="controls">
+    <label for="runs" class="meta">Replay</label>
+    <select id="runs" aria-label="Saved run"></select>
+    <select id="speed" aria-label="Replay speed">
+      <option value="1">1×</option><option value="2">2×</option><option value="5" selected>5×</option><option value="20">20×</option>
+    </select>
+    <button id="replay">Replay</button>
+  </div>
+  <div class="verdict" id="verdict" aria-live="polite">WAITING</div>
+</header>
+
+<main>
+  <div class="pipeline">
+    <div class="stage" id="st-scan"><div class="n">Stage 1</div><h3>Multi-scanner</h3><span class="st"></span><div id="tools"><div class="empty">waiting for runner…</div></div></div>
+    <div class="stage" id="st-norm"><div class="n">Stage 2</div><h3>Normalization</h3><span class="st"></span><div id="norm"></div></div>
+    <div class="stage" id="st-ctx"><div class="n">Stage 3</div><h3>Cross-layer context</h3><span class="st"></span><div id="ctxsum"></div></div>
+    <div class="stage" id="st-gate"><div class="n">Stage 4</div><h3>Gate decision</h3><span class="st"></span><div id="gatesum"></div></div>
+    <div class="stage" id="st-slm"><div class="n">Stage 5</div><h3>SLM remediation</h3><span class="st"></span><div id="slmsum"></div></div>
+  </div>
+
+  <div class="share">
+    <strong>Gate outcome</strong> <span class="meta" id="sharetxt"></span>
+    <div class="bar"><div id="bar-hold" style="width:0;background:var(--hold)"></div><div id="bar-ignore" style="width:0;background:var(--ok)"></div></div>
+    <div class="legend">Hold = blocks promotion (sent to remediation) · Ignore = non-blocking, recorded in the report</div>
+  </div>
+
+  <div class="cols">
+    <section class="panel">
+      <h2>Cross-layer context <small id="ctxmode"></small></h2>
+      <div class="chips" id="controls"></div>
+      <div id="ctxcards"><div class="empty">Code findings are judged against the service's own IaC controls here.</div></div>
+    </section>
+    <section class="panel">
+      <h2>Gate decisions <label class="filter"><input type="checkbox" id="holdonly"> Hold only</label></h2>
+      <div class="tablewrap">
+        <table><thead><tr><th>#</th><th>Severity</th><th>Type</th><th>Finding</th><th>Decision</th></tr></thead><tbody id="rows"></tbody></table>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>SLM remediation (Tier 2, advisory) <small id="slmmodel"></small></h2>
+    <div id="patches"><div class="empty">Patches for held findings appear here when the SLM tier is enabled.</div></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sev = (s, old) => s ? `<span class="sev ${esc(s)}${old ? ' old' : ''}">${esc(s)}</span>` : '';
+const sevPair = (f) => f.contextualSeverity && f.contextualSeverity !== f.severity ? `${sev(f.severity, true)} → ${sev(f.contextualSeverity)}` : sev(f.severity);
+const secs = (ms) => (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s';
+const MAX_ROWS = 400;
+
+let S;
+function reset(scanId) {
+  S = { scanId, t0: null, last: null, tools: {}, ctx: { judged: 0, full: 0, partial: 0, none: 0, downgraded: 0, raised: 0 }, findings: [], patches: {}, done: false, stages: {} };
+  $('scan').textContent = scanId || '—';
+  $('svc').textContent = '—';
+  ['tools', 'norm', 'ctxsum', 'gatesum', 'slmsum', 'controls', 'rows', 'ctxmode', 'slmmodel', 'sharetxt'].forEach(id => $(id).innerHTML = '');
+  $('tools').innerHTML = '<div class="empty">waiting for runner…</div>';
+  $('ctxcards').innerHTML = '<div class="empty">Code findings are judged against the service\'s own IaC controls here.</div>';
+  $('patches').innerHTML = '<div class="empty">Patches for held findings appear here when the SLM tier is enabled.</div>';
+  $('bar-hold').style.width = $('bar-ignore').style.width = '0';
+  $('bar-hold').textContent = $('bar-ignore').textContent = '';
+  document.querySelectorAll('.stage').forEach(el => { el.className = 'stage'; el.querySelector('.st').textContent = ''; });
+  setVerdict('running', 'RUNNING');
+}
+function setVerdict(cls, text) { const v = $('verdict'); v.className = 'verdict ' + cls; v.textContent = text; }
+function stage(id, status, t) {
+  const el = $('st-' + id); const rec = S.stages[id] = S.stages[id] || {};
+  if (status === 'running' && !rec.start) rec.start = t;
+  if (status !== 'running') rec.end = t;
+  el.className = 'stage ' + status;
+  el.querySelector('.st').textContent = status === 'running' ? 'running…' : status === 'skipped' ? 'skipped' : (rec.start ? secs(rec.end - rec.start) : 'done');
+}
+// every value is escaped (events can come from POST /events); colour is a token, not caller HTML
+const kv = (k, v, colour) => `<div class="kv"><span>${esc(k)}</span><b${colour ? ` style="color:var(--${colour})"` : ''}>${esc(v)}</b></div>`;
+const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+
+function renderTools() {
+  $('tools').innerHTML = Object.entries(S.tools).map(([name, r]) =>
+    `<div class="tool"><span><span class="dot ${esc(r.status)}"></span>${esc(name)}</span><span>${r.status === 'running' ? '…' : r.status === 'skipped' ? 'skip' : secs(r.end - r.start)}</span></div>`).join('');
+}
+function renderCtxSum() {
+  const c = S.ctx;
+  $('ctxsum').innerHTML = kv('controls found', c.controls ?? '—') + kv('code findings judged', c.judged) +
+    kv('fully covered', c.full, 'ok') + kv('partially covered', c.partial, 'warn') +
+    kv('SLM scoring lowered', c.downgraded) + kv('SLM scoring raised', c.raised);
+}
+function renderRows() {
+  const holdOnly = $('holdonly').checked;
+  const list = S.findings.filter(f => !holdOnly || f.decision === 'Hold')
+    .sort((a, b) => (a.decision === 'Hold' ? 0 : 1) - (b.decision === 'Hold' ? 0 : 1));
+  $('rows').innerHTML = list.slice(0, MAX_ROWS).map(f => `<tr class="${esc(f.decision)}"><td>${num(f.i) + 1}</td><td>${sevPair(f)}</td><td>${esc(f.scanType)}</td>
+    <td class="name">${esc(f.name)}${f.file ? `<div class="meta">${esc(f.file)}${f.line ? ':' + esc(f.line) : ''}</div>` : ''}</td><td><span class="badge ${esc(f.decision)}">${esc(f.decision)}</span></td></tr>`).join('')
+    + (list.length > MAX_ROWS ? `<tr><td colspan="5" class="meta">… ${list.length - MAX_ROWS} more (see PDF report)</td></tr>` : '');
+}
+function diffHtml(d) {
+  return esc(d).split('\n').map(l => l.startsWith('+') && !l.startsWith('+++') ? `<span class="a">${l}</span>` :
+    l.startsWith('-') && !l.startsWith('---') ? `<span class="d">${l}</span>` : l.startsWith('@@') ? `<span class="h">${l}</span>` : l).join('\n');
+}
+
+function handle(e) {
+  if (e.stage === 'scan.start' || (e.stage === 'gate.start' && e.scanId !== S.scanId)) reset(e.scanId);
+  else if (e.scanId !== S.scanId) return; // follow the most recent run only
+  $('mode').className = 'mode ' + (e.replay ? 'replay' : 'live');
+  $('mode').textContent = e.replay ? 'REPLAY · real timings' : 'LIVE';
+  S.replay = !!e.replay;
+  e.t = e.origT ?? e.t; // a replay shows the run's real durations, not the sped-up ones
+  S.t0 = S.t0 ?? e.t; S.last = e.t;
+
+  switch (e.stage) {
+    case 'scan.start':
+      $('svc').textContent = e.service; $('tools').innerHTML = ''; stage('scan', 'running', e.t); break;
+    case 'scan.stage': {
+      const r = S.tools[e.tool] = S.tools[e.tool] || {};
+      if (e.status === 'running') r.start = e.t; else r.end = e.t;
+      r.status = e.status; renderTools(); break;
+    }
+    case 'scan.normalized': {
+      stage('scan', 'done', e.t); stage('norm', 'done', e.t);
+      const by = e.byScanType || {}; const total = Object.values(by).reduce((a, b) => a + b, 0);
+      $('norm').innerHTML = kv('total findings', total) + Object.entries(by).map(([k, v]) => kv(k, v)).join(''); break;
+    }
+    case 'gate.start':
+      if (e.repositoryName && $('svc').textContent === '—') $('svc').textContent = e.repositoryName;
+      if (!S.stages.norm) { stage('norm', 'done', e.t); $('norm').innerHTML = kv('total findings', e.total); }
+      $('gatesum').innerHTML = kv('algorithm', String(e.algorithm).toUpperCase()) + kv('findings', e.total); break;
+    case 'context.start':
+      stage('ctx', 'running', e.t); $('ctxmode').textContent = 'judge: ' + ({ slm: 'SLM', hybrid: 'SLM + rule guard', assist: 'rule table + SLM reasoning', rules: 'rule table' }[e.mode] || e.mode); $('ctxcards').innerHTML = ''; renderCtxSum(); break;
+    case 'context.controls':
+      S.ctx.controls = e.controls.length;
+      $('controls').innerHTML = e.controls.length
+        ? e.controls.map(c => `<span class="chip" title="${esc(c.resource + ': ' + c.evidence)}"><b>${esc(c.id)}</b> ${esc(c.kind + (c.family ? ':' + c.family : ''))}${c.source === 'terraform' ? ' <i>tf</i>' : ''}</span>`).join('')
+        : '<span class="empty">no compensating controls found in Helm or Terraform</span>';
+      renderCtxSum(); break;
+    case 'context.finding':
+      S.ctx.judged++; S.ctx[e.covered]++; if (e.scoring ? e.scoring.source === 'lowered' : e.contextualSeverity && e.contextualSeverity !== e.severity) S.ctx.downgraded++; /* old replays have no scoring */ if (e.scoring?.source === 'raised') S.ctx.raised++;
+      renderCtxSum();
+      if (e.covered !== 'none') $('ctxcards').insertAdjacentHTML('afterbegin', `<div class="card ${esc(e.covered)}">
+        <div class="title">${esc(e.name)}</div>
+        <div class="row">${sevPair(e)} <span class="badge ${esc(e.covered)}">${esc(e.covered)} cover</span> ${e.cwe ? esc(e.cwe) : ''} · judge ${esc(e.judge)}${e.latencyMs ? ' · ' + secs(e.latencyMs) : ''}</div>
+        ${(e.evidence || []).map(x => `<div class="evidence">${esc(x)}</div>`).join('')}
+        <div class="why">${esc(e.rationale)}${e.capped ? ' <b>(SLM said full; capped to partial: no rule support)</b>' : ''}</div>
+        ${e.recommendation ? `<div class="rec">→ ${esc(e.recommendation)}</div>` : ''}
+        ${e.reviewSuggestion ? `<div class="why" style="color:var(--info)">⚑ ${esc(e.reviewSuggestion)}</div>` : ''}</div>`);
+      break;
+    case 'context.done':
+      stage('ctx', 'done', e.t);
+      if (!$('ctxcards').children.length) $('ctxcards').innerHTML = `<div class="empty">${num(e.judged)} code findings judged; none covered by an IaC control.</div>`;
+      else $('ctxcards').insertAdjacentHTML('beforeend', `<div class="meta">${num(e.none)} of ${num(e.judged)} code findings had no covering control (not shown).</div>`);
+      break;
+    case 'gate.decisions': {
+      if (!S.stages.ctx) { $('st-ctx').className = 'stage skipped'; $('st-ctx').querySelector('.st').textContent = 'off'; }
+      stage('gate', 'done', e.t); S.findings = e.findings; renderRows();
+      const hold = e.findings.filter(f => f.decision === 'Hold').length, n = e.findings.length || 1;
+      const ph = (100 * hold / n), pi = 100 - ph;
+      $('bar-hold').style.width = ph + '%'; $('bar-ignore').style.width = pi + '%';
+      $('bar-hold').textContent = hold ? `Hold ${hold} (${ph.toFixed(2)}%)` : '';
+      $('bar-ignore').textContent = `Ignore ${n - hold} (${pi.toFixed(2)}%)`;
+      $('sharetxt').textContent = `${e.findings.length} findings`;
+      $('gatesum').innerHTML += kv('Hold', hold, 'hold') + kv('Ignore', e.findings.length - hold, 'ok');
+      setVerdict(e.overall, e.overall === 'Hold' ? 'HOLD' : 'DEPLOY');
+      break;
+    }
+    case 'slm.start':
+      if (!S.stages.slm?.start) { stage('slm', 'running', e.t); $('patches').innerHTML = ''; }
+      $('slmmodel').textContent = 'model: ' + e.model;
+      S.patches[e.i] = e;
+      $('patches').insertAdjacentHTML('beforeend', `<div class="patch" id="p${num(e.i)}"><div class="head"><span class="t">${esc(e.name)}</span>${sev(e.severity)}
+        <span class="spinner">generating…</span></div></div>`);
+      $('slmsum').innerHTML = kv('held findings in queue', Object.keys(S.patches).length);
+      break;
+    case 'slm.done': {
+      const el = $('p' + e.i); if (!el) break;
+      el.querySelector('.spinner').outerHTML = `<span class="badge ${esc(e.status)}">${e.status === 'VERIFIED' ? 'verified' : 'escalated to human'}</span><span class="meta">${secs(e.latencyMs || 0)}</span>`;
+      if (e.patchDiff) el.insertAdjacentHTML('beforeend', `<pre>${diffHtml(e.patchDiff)}</pre>`);
+      if (e.reason) el.insertAdjacentHTML('beforeend', `<div class="reason">${esc(e.stage ? e.stage + ': ' : '')}${esc(e.reason)}</div>`);
+      break;
+    }
+    case 'gate.done':
+      S.done = true;
+      if (S.stages.slm?.start) stage('slm', 'done', e.t);
+      else { $('st-slm').className = 'stage skipped'; $('st-slm').querySelector('.st').textContent = e.overall === 'Hold' ? 'off' : 'not needed'; }
+      $('gatesum').innerHTML += kv('gate time', secs(e.gateMs));
+      if (e.slm) $('slmsum').innerHTML = kv('patches generated', num(e.slm.runs)) + kv('verified', num(e.slm.verified), 'ok') + kv('avg latency', secs(e.slm.avgLatencyMs));
+      setVerdict(e.overall, e.overall === 'Hold' ? 'HOLD' : 'DEPLOY');
+      break;
+  }
+}
+
+setInterval(() => {
+  if (!S?.t0) return;
+  $('elapsed').textContent = secs((S.done || S.replay ? S.last : Date.now()) - S.t0);
+}, 200);
+$('holdonly').onchange = renderRows;
+
+async function loadRuns() {
+  try {
+    const runs = await (await fetch('/events/runs')).json();
+    $('runs').innerHTML = runs.map(r => `<option>${esc(r.scanId)}</option>`).join('') || '<option value="">no saved runs</option>';
+  } catch { $('runs').innerHTML = '<option value="">service offline</option>'; }
+}
+async function startReplay(id, speed) {
+  if (!id) return;
+  reset(id);
+  await fetch(`/events/replay?scanId=${encodeURIComponent(id)}&speed=${encodeURIComponent(speed)}`, { method: 'POST' });
+}
+$('replay').onclick = () => startReplay($('runs').value, $('speed').value);
+
+// Bookmarkable demo: /dashboard?replay=<scanId>&speed=5
+const q = new URLSearchParams(location.search);
+reset(null); setVerdict('', 'WAITING');
+const es = new EventSource('/events');
+es.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (err) { console.error(err); } };
+let started = false;
+es.onopen = () => { loadRuns(); if (q.get('replay') && !started) { started = true; startReplay(q.get('replay'), q.get('speed') || 5); } };
+</script>
+</body>
+</html>

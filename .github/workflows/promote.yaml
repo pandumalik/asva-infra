@@ -1,0 +1,105 @@
+name: Tag Promote
+# the research setup: re-scan the artifact at promotion time, not only at build time
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to promote, for example uat-1
+        required: true
+      slm:
+        description: Small language model on the runner (explain adds minutes, fix adds many)
+        type: choice
+        options: ["off", explain, fix]
+      record_label:
+        description: After a manual approval, store the held findings as accepted and retrain
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  id-token: write
+concurrency: promote
+env:
+  TAG: ${{ inputs.tag }}
+  IMAGE: ${{ vars.REGISTRY }}/asva-demo-shop
+  SCAN_ID: promote-${{ inputs.tag }}-${{ github.run_number }}
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag
+        run: '[[ "$TAG" =~ ^uat-[0-9]+$ ]] || { echo "tag must look like uat-1"; exit 1; }'
+      - uses: ./.github/actions/asva-tunnel
+        with:
+          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SA }}
+          project: ${{ vars.GCP_PROJECT }}
+          zone: ${{ vars.GCP_ZONE }}
+          registry: ${{ vars.REGISTRY }}
+          slm: ${{ inputs.slm }}
+      - uses: aquasecurity/setup-trivy@v0.3.1
+      - run: npm install -g snyk@1.1305.1
+      - name: Pin the image to its digest
+        id: image
+        run: |
+          docker pull -q "$IMAGE:$TAG"
+          echo "digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG" | cut -d@ -f2)" >> "$GITHUB_OUTPUT"
+      - name: ASVA gate
+        id: gate
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SLM: ${{ inputs.slm }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: node scripts/gate.js gate --image "$IMAGE@$DIGEST" --scan-id "$SCAN_ID" --baseline-id "build-$TAG"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: asva-gate, path: out/ }
+
+  # HOLD: a person must accept the risk. The rule lives in the repository settings (Environments > risk-acceptance > Required reviewers).
+  risk-acceptance:
+    needs: gate
+    if: needs.gate.outputs.decision == 'Hold'
+    runs-on: ubuntu-latest
+    environment: risk-acceptance
+    steps:
+      - run: echo "Risk accepted in this run by a required reviewer." >> "$GITHUB_STEP_SUMMARY"
+
+  promote:
+    needs: [gate, risk-acceptance]
+    # Deploy goes straight on; Hold only after the acceptance job succeeded; a failed gate never gets here
+    if: ${{ !cancelled() && needs.gate.result == 'success' && (needs.gate.outputs.decision == 'Deploy' || (needs.gate.outputs.decision == 'Hold' && needs.risk-acceptance.result == 'success')) }}
+    runs-on: ubuntu-latest
+    env:
+      DIGEST: ${{ needs.gate.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/asva-tunnel
+        with:
+          wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SA }}
+          project: ${{ vars.GCP_PROJECT }}
+          zone: ${{ vars.GCP_ZONE }}
+          registry: ${{ vars.REGISTRY }}
+          wait: ${{ inputs.record_label }}
+      - name: Promote the scanned digest, without a rebuild
+        run: |
+          docker pull -q "$IMAGE@$DIGEST"
+          docker tag "$IMAGE@$DIGEST" "$IMAGE:prod-${TAG#uat-}"
+          docker push -q "$IMAGE:prod-${TAG#uat-}"
+      # shortcut: production is a throwaway cluster on the runner, because GKE nodes are not free; point helm at a real cluster when there is one
+      - uses: helm/kind-action@v1
+        with: { cluster_name: prod }
+      - name: Deploy and smoke-test
+        run: |
+          kind load docker-image "$IMAGE:prod-${TAG#uat-}" --name prod
+          bash scripts/deploy-kind.sh "$IMAGE" "prod-${TAG#uat-}"
+          echo "Promoted \`$DIGEST\` as \`prod-${TAG#uat-}\`." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v8
+        if: inputs.record_label && needs.gate.outputs.decision == 'Hold'
+        with: { name: asva-gate, path: out }
+      - name: Store the engineer's decision as training labels
+        if: inputs.record_label && needs.gate.outputs.decision == 'Hold'
+        run: node scripts/gate.js label --scan-id "$SCAN_ID"

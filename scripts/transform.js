@@ -1,0 +1,448 @@
+const fs = require('fs');
+const path = require('path');
+
+/**
+ * Normalizes a severity string to a standard format.
+ * @param {string} severity - The input severity (e.g., "HIGH", "High", "medium", "CVSS_10_0", "error")
+ * @returns {string} - "HIGH", "MEDIUM", "LOW", or "CRITICAL"
+ */
+function normalizeSeverity(severity) {
+    if (typeof severity !== 'string') {
+        return 'UNKNOWN';
+    }
+    const upperSeverity = severity.toUpperCase();
+
+
+    if (['HIGH', 'H'].includes(upperSeverity)) return 'HIGH';
+    if (['MEDIUM', 'MED', 'M'].includes(upperSeverity)) return 'MEDIUM';
+    if (['LOW', 'L'].includes(upperSeverity)) return 'LOW';
+    if (['CRITICAL', 'C'].includes(upperSeverity)) return 'CRITICAL';
+
+    if (upperSeverity === 'UNKNOWN') return 'UNKNOWN';
+    if (upperSeverity === 'LOW') return 'LOW';
+    if (upperSeverity === 'NOTE') return 'LOW';
+    if (upperSeverity === 'MINOR') return 'LOW';
+    if (upperSeverity === 'MEDIUM') return 'MEDIUM';
+    if (upperSeverity === 'WARNING') return 'MEDIUM';
+    if (upperSeverity === 'ERROR') return 'HIGH';
+    if (upperSeverity === 'MAJOR') return 'HIGH';
+    if (upperSeverity === 'HIGH') return 'HIGH';
+    if (upperSeverity === 'CRITICAL') return 'CRITICAL';
+    if (upperSeverity === 'BLOCKER') return 'CRITICAL';
+
+    if (upperSeverity.includes('HIGH')) return 'HIGH';
+    if (upperSeverity.includes('MEDIUM')) return 'MEDIUM';
+    if (upperSeverity.includes('LOW')) return 'LOW';
+    if (upperSeverity.includes('CRITICAL')) return 'CRITICAL';
+
+    // Fallback for severities like "CVSS_8_0"
+    try {
+        const numericPart = upperSeverity.replace(/[^0-9.]/g, '');
+        const score = parseFloat(numericPart);
+        if (score >= 9.0) return 'CRITICAL';
+        if (score >= 7.0) return 'HIGH';
+        if (score >= 4.0) return 'MEDIUM';
+        if (score > 0) return 'LOW';
+    } catch (e) {
+        // Ignore parsing errors
+    }
+
+    return 'UNKNOWN';
+}
+
+/**
+ * Calculates normalized numerical CVSS score from severity label or raw numeric score.
+ */
+function getCvssScore(severity, rawScore) {
+    if (typeof rawScore === 'number' && !isNaN(rawScore)) {
+        return rawScore;
+    }
+    const norm = normalizeSeverity(severity);
+    switch (norm) {
+        case 'CRITICAL': return 9.5;
+        case 'HIGH': return 8.0;
+        case 'MEDIUM': return 5.5;
+        case 'LOW': return 2.5;
+        default: return 5.0;
+    }
+}
+
+/**
+ * Constructs mathematical feature vector:
+ * x = [CVSS Severity, Reachability, Privilege, Vulnerability Age]^T
+ */
+function buildFeatureVector(severity, scanType, options = {}) {
+    const cvss = getCvssScore(severity, options.rawScore);
+    const reachability = options.reachability !== undefined ? options.reachability : (scanType === 'DAST' || scanType === 'IAC' ? 1 : 0);
+    const privilege = options.privilege !== undefined ? options.privilege : 0;
+    const vulnerabilityAge = options.vulnerabilityAge !== undefined ? options.vulnerabilityAge : 14; // Default 14 days
+    return [cvss, reachability, privilege, vulnerabilityAge];
+}
+
+/**
+ * Maps SonarQube report data.
+ * Handles both 'issues' and 'hotspots' reports.
+ * @param {object} paramA - The standard scan parameters.
+ * @param {object} paramB - The SonarQube JSON data.
+ * @returns {Array<object>} - The mapped vulnerability data.
+ */
+function mapSonarQube(paramA, paramB) {
+    const results = [];
+    const { language, scanType } = paramA;
+
+    // Process 'issues' if they exist
+    if (paramB.issues && Array.isArray(paramB.issues)) {
+        paramB.issues.forEach(issue => {
+            const severity = normalizeSeverity(issue.severity);
+            const lineStart = issue.textRange?.startLine || issue.line || null;
+            const lineEnd = issue.textRange?.endLine || issue.line || null;
+            const cleanFile = issue.component ? issue.component.replace(/^[^:]+:/, '') : null;
+
+            results.push({
+                language,
+                scanType,
+                vulnerabilityName: issue.message,
+                severity: severity,
+                // Rich Diagnostic Tuple Fields (Debug Before You Guess)
+                cweId: issue.rule || 'CWE-Unknown',
+                cveId: null,
+                filePath: cleanFile,
+                lineRange: lineStart ? { start: lineStart, end: lineEnd } : null,
+                codeSnippet: null,
+                iacContext: null,
+                featureVector: buildFeatureVector(severity, scanType, { reachability: 0, privilege: 0 })
+            });
+        });
+    }
+
+    // Process 'hotspots' if they exist (like in your new report)
+    if (paramB.hotspots && Array.isArray(paramB.hotspots)) {
+        paramB.hotspots.forEach(hotspot => {
+            const severity = normalizeSeverity(hotspot.vulnerabilityProbability);
+            const cleanFile = hotspot.component ? hotspot.component.replace(/^[^:]+:/, '') : null;
+
+            results.push({
+                language,
+                scanType,
+                vulnerabilityName: hotspot.message,
+                severity: severity,
+                // Rich Diagnostic Tuple Fields
+                cweId: hotspot.ruleKey || 'CWE-Unknown',
+                cveId: null,
+                filePath: cleanFile,
+                lineRange: hotspot.line ? { start: hotspot.line, end: hotspot.line } : null,
+                codeSnippet: null,
+                iacContext: null,
+                featureVector: buildFeatureVector(severity, scanType, { reachability: 0, privilege: 0 })
+            });
+        });
+    }
+
+    return results;
+}
+
+/**
+ * Maps Snyk Code (SARIF) report data.
+ * @param {object} paramA - The standard scan parameters.
+ * @param {object} paramB - The Snyk Code SARIF JSON data.
+ * @returns {Array<object>} - The mapped vulnerability data.
+ */
+function mapSnykCode(paramA, paramB) {
+    const results = [];
+    if (!paramB.runs || !Array.isArray(paramB.runs)) {
+        return results;
+    }
+
+    paramB.runs.forEach(run => {
+        const rules = run.tool?.driver?.rules || [];
+        if (run.results && Array.isArray(run.results)) {
+            run.results.forEach(result => {
+                const rule = rules[result.ruleIndex] || rules.find(r => r.id === result.ruleId);
+                const severity = normalizeSeverity(result.level);
+                const loc = result.locations?.[0]?.physicalLocation;
+                const filePath = loc?.artifactLocation?.uri || null;
+                const region = loc?.region;
+                const lineStart = region?.startLine || null;
+                const lineEnd = region?.endLine || lineStart;
+                const snippet = region?.snippet?.text || null;
+
+                results.push({
+                    language: paramA.language,
+                    scanType: paramA.scanType,
+                    vulnerabilityName: result.message?.text || 'Unnamed Snyk Issue',
+                    severity: severity,
+                    // Rich Diagnostic Tuple Fields
+                    cweId: result.ruleId || 'CWE-Unknown',
+                    cwe: rule?.properties?.cwe || [], // real CWE numbers, used by the IaC context judge
+                    cveId: null,
+                    filePath: filePath,
+                    lineRange: lineStart ? { start: lineStart, end: lineEnd } : null,
+                    codeSnippet: snippet,
+                    iacContext: null,
+                    featureVector: buildFeatureVector(severity, paramA.scanType, { reachability: 0, privilege: 0 })
+                });
+            });
+        }
+    });
+    return results;
+}
+
+/**
+ * Maps Snyk Container report data.
+ * @param {object} paramA - The standard scan parameters.
+ * @param {object} paramB - The Snyk Container JSON data.
+ * @returns {Array<object>} - The mapped vulnerability data.
+ */
+function mapSnykContainer(paramA, paramB) {
+    if (!paramB.vulnerabilities || !Array.isArray(paramB.vulnerabilities)) {
+        return [];
+    }
+
+    return paramB.vulnerabilities.map(vuln => {
+        const severity = normalizeSeverity(vuln.severity);
+        const cve = vuln.identifiers?.CVE?.[0] || vuln.id || null;
+        const cwe = vuln.identifiers?.CWE?.[0] || 'CWE-Unknown';
+
+        return {
+            language: paramA.language,
+            scanType: paramA.scanType,
+            vulnerabilityName: vuln.title,
+            severity: severity,
+            // Rich Diagnostic Tuple Fields
+            cweId: cwe,
+            cveId: cve,
+            filePath: "Dockerfile",
+            lineRange: null,
+            codeSnippet: vuln.package ? `Package: ${vuln.package}@${vuln.version} -> Upgrade to: ${vuln.nearestFixedInVersion || 'N/A'}` : null,
+            iacContext: {
+                package: vuln.package,
+                version: vuln.version,
+                fixedIn: vuln.nearestFixedInVersion
+            },
+            featureVector: buildFeatureVector(severity, paramA.scanType, { rawScore: vuln.cvssScore, reachability: 1, privilege: 0 })
+        };
+    });
+}
+
+/**
+ * Maps Trivy report data.
+ * @param {object} paramA - The standard scan parameters.
+ * @param {object} paramB - The Trivy JSON data.
+ * @returns {Array<object>} - The mapped vulnerability data.
+ */
+function mapTrivy(paramA, paramB) {
+    const results = [];
+    if (!paramB.Results || !Array.isArray(paramB.Results)) {
+        return results;
+    }
+
+    paramB.Results.forEach(result => {
+        const targetPath = result.Target || null;
+
+        // Handle 'Misconfigurations'
+        if (result.Misconfigurations && Array.isArray(result.Misconfigurations)) {
+            result.Misconfigurations.forEach(misconfig => {
+                const severity = normalizeSeverity(misconfig.Severity);
+                const cause = misconfig.CauseMetadata;
+                const lineStart = cause?.StartLine || null;
+                const lineEnd = cause?.EndLine || lineStart;
+                const codeSnippet = cause?.Code?.Lines ? cause.Code.Lines.map(l => `${l.Number}: ${l.Content}`).join('\n') : (misconfig.Resolution || null);
+
+                results.push({
+                    language: paramA.language,
+                    scanType: paramA.scanType,
+                    vulnerabilityName: misconfig.Title,
+                    severity: severity,
+                    // Rich Diagnostic Tuple Fields
+                    cweId: misconfig.ID || 'CWE-Unknown',
+                    cveId: null,
+                    filePath: targetPath,
+                    lineRange: lineStart ? { start: lineStart, end: lineEnd } : null,
+                    codeSnippet: codeSnippet,
+                    iacContext: {
+                        resource: cause?.Resource || null,
+                        resolution: misconfig.Resolution || null
+                    },
+                    featureVector: buildFeatureVector(severity, paramA.scanType, { reachability: 1, privilege: 1 })
+                });
+            });
+        }
+        // Handle 'Vulnerabilities'
+        if (result.Vulnerabilities && Array.isArray(result.Vulnerabilities)) {
+            result.Vulnerabilities.forEach(vuln => {
+                const severity = normalizeSeverity(vuln.Severity);
+                const cwe = vuln.CweIDs?.[0] || 'CWE-Unknown';
+
+                results.push({
+                    language: paramA.language,
+                    scanType: paramA.scanType,
+                    vulnerabilityName: vuln.Title || vuln.VulnerabilityID,
+                    severity: severity,
+                    // Rich Diagnostic Tuple Fields
+                    cweId: cwe,
+                    cveId: vuln.VulnerabilityID,
+                    filePath: targetPath,
+                    lineRange: null,
+                    codeSnippet: `Package: ${vuln.PkgName}@${vuln.InstalledVersion} -> Fixed: ${vuln.FixedVersion || 'None'}`,
+                    iacContext: {
+                        package: vuln.PkgName,
+                        installedVersion: vuln.InstalledVersion,
+                        fixedVersion: vuln.FixedVersion
+                    },
+                    featureVector: buildFeatureVector(severity, paramA.scanType, { reachability: 1, privilege: 0 })
+                });
+            });
+        }
+    });
+    return results;
+}
+
+/**
+ * Maps Checkov report data.
+ * @param {object} paramA - The standard scan parameters.
+ * @param {object} paramB - The Checkov JSON data.
+ * @returns {Array<object>} - The mapped vulnerability data.
+ */
+function mapCheckov(paramA, paramB) {
+    const results = [];
+    const checkovData = Array.isArray(paramB) ? paramB : [paramB];
+
+    checkovData.forEach(report => {
+        if (report.results && report.results.failed_checks && Array.isArray(report.results.failed_checks)) {
+            report.results.failed_checks.forEach(check => {
+                const severity = normalizeSeverity(check.severity || check.check_result?.severity || 'LOW');
+                const lineRange = Array.isArray(check.file_line_range) && check.file_line_range.length === 2
+                    ? { start: check.file_line_range[0], end: check.file_line_range[1] }
+                    : null;
+                const codeSnippet = Array.isArray(check.code_block)
+                    ? check.code_block.map(c => `${c[0]}: ${c[1]}`).join('\n')
+                    : null;
+
+                results.push({
+                    language: paramA.language,
+                    scanType: paramA.scanType,
+                    vulnerabilityName: check.check_name,
+                    severity: severity,
+                    // Rich Diagnostic Tuple Fields (KubeGuard paradigm)
+                    cweId: check.check_id || 'CKV-Unknown',
+                    cveId: null,
+                    filePath: check.file_path,
+                    lineRange: lineRange,
+                    codeSnippet: codeSnippet,
+                    iacContext: {
+                        resource: check.resource,
+                        checkType: check.check_type || report.check_type,
+                        guideline: check.guideline,
+                        evaluatedKeys: check.check_result?.evaluated_keys || []
+                    },
+                    featureVector: buildFeatureVector(severity, paramA.scanType, { reachability: 1, privilege: 1 })
+                });
+            });
+        }
+    });
+    return results;
+}
+
+
+/**
+ * Identifies the report format and calls the appropriate mapping function.
+ * @param {object} paramA - The standard scan parameters.
+ * @param {object} paramB - The raw JSON report data.
+ * @returns {Array<object>} - The mapped vulnerability data.
+ */
+function mapVulnerabilities(paramA, paramB) {
+    // Snyk Code (SARIF 2.1.0)
+    if (paramB['$schema'] && paramB['$schema'].includes('sarif')) {
+        return mapSnykCode(paramA, paramB);
+    }
+
+    // SonarQube
+    if (paramB['paging'] && (paramB['issues'] || paramB['hotspots'])) {
+        return mapSonarQube(paramA, paramB);
+    }
+
+    // Snyk Container
+    if (paramB['vulnerabilities'] && paramB['packageManager'] && paramB['docker']) {
+        return mapSnykContainer(paramA, paramB);
+    }
+
+    // Trivy
+    if (paramB['SchemaVersion'] === 2 && paramB['Results']) {
+        return mapTrivy(paramA, paramB);
+    }
+
+    // Checkov (can be an array or an object)
+    const isCheckovObject = (data) => data['check_type'] || data['results'] || data['checkov_version'];
+    if (Array.isArray(paramB) ? isCheckovObject(paramB[0]) : isCheckovObject(paramB)) {
+        return mapCheckov(paramA, paramB);
+    }
+
+    // If no format is recognized
+    throw new Error('Could not identify the report format. No mapping was performed.');
+}
+
+/**
+ * Main execution function.
+ * Reads environment variables, reads and parses the report file,
+ * calls the mapping function, and prints the result to stdout.
+ */
+function run() {
+    try {
+        const paramA = {
+            language: process.env.LANGUAGE,
+            scanType: process.env.SCAN_TYPE,
+        };
+        const paramB_Path = process.env.PARAM_B_PATH;
+        if (!paramA.language || !paramA.scanType || !paramB_Path) {
+            throw new Error('Missing one or more required environment variables (SCAN_ID, LANGUAGE, SCAN_TYPE, PARAM_B_PATH).');
+        }
+
+
+        let paramB_Data;
+        try {
+            const fileContent = fs.readFileSync(paramB_Path, 'utf8');
+            paramB_Data = JSON.parse(fileContent);
+        } catch (fileError) {
+            console.error(`Failed to read or parse the report file at: ${paramB_Path}`);
+            console.error(`File Error: ${fileError.message}`);
+            throw new Error(`File parsing failed for ${paramB_Path}. Error: ${fileError.message}`);
+        }
+
+
+        const mappedData = mapVulnerabilities(paramA, paramB_Data);
+
+        // Output as compact JSON (single line)
+        console.log(JSON.stringify(mappedData));
+
+    } catch (error) {
+        // Write errors to stderr so they appear in the action log
+        console.error(error.message);
+        // Exit with a non-zero code to fail the action step
+        process.exit(1);
+    }
+}
+
+
+module.exports = {
+    mapVulnerabilities,
+    normalizeSeverity,
+};
+
+
+// This ensures the run() function is only called when the script is executed directly
+if (require.main === module) {
+    run();
+}
+
+/*
+ * --- GITHUB ACTION SCRIPT ---
+ * This script is designed to be called by a GitHub Action.
+ * It expects the following environment variables to be set:
+ * - SCAN_ID: The unique ID for this scan
+ * - LANGUAGE: The primary language scanned (e.g., java, go, js)
+ * - SCAN_TYPE: The type of scan (e.g., SAST, DAST, IAC)
+ * - PARAM_B_PATH: The file path to the JSON report to be transformed.
+ *
+ * It outputs the transformed JSON as a single-line string to stdout.
+ * All errors and debug logs are written to stderr.
+ */

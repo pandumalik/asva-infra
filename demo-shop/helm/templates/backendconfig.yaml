@@ -1,0 +1,10 @@
+{{- if .Values.cloudArmorPolicy }}
+# GKE BackendConfig: attaches the Cloud Armor policy defined in infra/terraform to this service.
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: {{ .Release.Name }}-backend
+spec:
+  securityPolicy:
+    name: {{ .Values.cloudArmorPolicy | quote }}
+{{- end }}

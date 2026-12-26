@@ -1,0 +1,8 @@
+node_modules/
+out/
+.terraform/
+*.tfstate*
+*.tfplan
+terraform.tfvars
+# working notes for the author's own sessions; not for a public repository
+CONTEXT.md

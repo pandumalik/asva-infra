@@ -1,0 +1,41 @@
+#!/bin/bash
+# Runs at every boot and on every deploy (sudo google_metadata_script_runner startup). Safe to repeat.
+set -euo pipefail
+
+if [ ! -f /swapfile ]; then # 1 GB of RAM is tight for Postgres + Node + image pulls
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
+fi
+swapon --show | grep -q /swapfile || swapon /swapfile
+
+command -v docker >/dev/null || { apt-get update -q && apt-get install -yq --no-install-recommends docker.io; }
+
+mkdir -p /etc/asva && chmod 700 /etc/asva
+[ -f /etc/asva/db-password ] || (umask 077; head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' > /etc/asva/db-password)
+DB_PASSWORD=$(cat /etc/asva/db-password)
+
+# both containers listen on this host only; the firewall lets in nothing but SSH through IAP
+if ! docker inspect asva-db >/dev/null 2>&1; then
+  docker run -d --name asva-db --restart unless-stopped -p 127.0.0.1:5432:5432 -v asva-db:/var/lib/postgresql/data \
+    -e POSTGRES_USER=asva -e POSTGRES_DB=asva -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+    postgres:17-alpine -c shared_buffers=32MB -c max_connections=20
+fi
+docker start asva-db >/dev/null
+for _ in $(seq 60); do docker exec asva-db pg_isready -q -h 127.0.0.1 -U asva && break; sleep 2; done
+
+HOME=/root gcloud auth print-access-token | docker login -u oauth2accesstoken --password-stdin https://${registry_host}
+if ! docker pull -q ${image}; then
+  echo "No gate image yet: run the deploy-asva workflow."
+  exit 0
+fi
+
+docker run --rm ${image} cat db/schema.sql | docker exec -i asva-db psql -q -v ON_ERROR_STOP=1 -U asva -d asva
+
+docker rm -f asva >/dev/null 2>&1 || true
+# host network: Postgres and the tunnelled Ollama (localhost:11434) are both reached on localhost
+docker run -d --name asva --restart unless-stopped --network host -v asva-data:/app/data \
+  -e USE_DATABASE=true -e DB_HOST=127.0.0.1 -e DB_USER=asva -e DB_DATABASE=asva -e DB_PASSWORD="$DB_PASSWORD" \
+  -e GCP_PROJECT_ID=${project_id} -e GCS_BUCKET_NAME=${bucket} -e REPORT_COMPANY_NAME="Demo Org" \
+  -e SLM_ENABLED=true -e SLM_HOST=127.0.0.1 -e SLM_MODEL=qwen2.5-coder:3b -e SLM_CONTEXT_MODEL=llama3.2:3b \
+  ${image}
+docker image prune -f >/dev/null
+echo "ASVA started."
