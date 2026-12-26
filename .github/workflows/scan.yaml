@@ -31,6 +31,7 @@ jobs:
     name: ${{ matrix.tool }}
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false # show every scanner that fails, not only the first
       matrix:
         tool: [SonarQube, Snyk Code, Snyk Container, Trivy image, Trivy config, Checkov]
     env:

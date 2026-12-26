@@ -57,6 +57,7 @@ spec:
     metadata: { labels: { app: asva } }
     spec:
       serviceAccountName: asva
+      terminationGracePeriodSeconds: 5 # node does not react to SIGTERM as the first process
       securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
       initContainers:
         - name: schema # safe to repeat; fails and is retried until the database answers
