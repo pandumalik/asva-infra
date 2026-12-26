@@ -100,6 +100,7 @@ SLM=explain node scripts/gate.js gate --image IMAGE --scan-id promote-x --baseli
 | `Tag Promote` up to the decision | Yes, on GitHub: 262 findings, 76 held, HOLD, no new findings minutes after the build |
 | Approval by issue | `/reject` on GitHub: the promotion stopped. `/approve` and the timeout only against a fake GitHub (`scripts/test-approval.js`) |
 | Deployment to production after an approval | Not yet |
+| Decision stored as training labels | The first refusal was stored from the laptop: 76 labels, model retrained, same gate result. The GitHub job (`record_label`) has not run yet |
 | Language model in the cluster | It starts and answers the gate with a small test model; a full `slm` run not yet |
 
 ## Cost and clean-up
