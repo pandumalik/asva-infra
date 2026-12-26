@@ -49,6 +49,7 @@ jobs:
       - name: Scan
         env:
           SNYK_TOKEN: ${{ startsWith(matrix.tool, 'Snyk') && secrets.SNYK_TOKEN || '' }}
+          SNYK_CFG_ORG: ${{ vars.SNYK_ORG }}
         run: node scripts/gate.js scan --tool "$TOOL" --image "$IMAGE" --scan-id "$SCAN_ID"
       - if: failure()
         run: bash scripts/flow.sh "$SCAN_ID" "${{ inputs.scan_step }}" failed "$TOOL"

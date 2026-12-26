@@ -56,7 +56,8 @@ If the token variable is empty, Terraform silently uses the machine's default cr
 **2. GitHub.** Create the repository with exactly the name in `github_repository`. In *Settings > Secrets and variables > Actions*:
 
 - *Variables*: the values from `terraform output github_variables`. Optional: `APPROVERS`, the GitHub logins that may accept a risk, comma separated. Default: the repository owner.
-- *Secrets*: `SNYK_TOKEN`. Without it, both Snyk jobs fail and nothing is released.
+- *Secrets*: `SNYK_TOKEN`. Without it, both Snyk jobs fail and nothing is released. A Snyk personal access token expires, so check its date before a later promotion.
+- `SNYK_ORG` (variable): the Snyk organisation ID. *Snyk Code* must be switched on in that organisation's settings; it is off by default.
 
 **3. Start.** Run `Deploy ASVA`, then `Release`.
 
