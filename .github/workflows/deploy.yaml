@@ -33,7 +33,9 @@ jobs:
       - run: bash scripts/flow.sh "$SCAN_ID" "$STEP" running
       - name: Tag, deploy and smoke-test
         run: |
-          gcloud artifacts docker tags add "$IMAGE" "${IMAGE%@*}:$TAG"
+          # a tag that already names this image stays; moving a tag to another image is refused, because CI may not delete tags
+          current=$(gcloud artifacts docker images describe "${IMAGE%@*}:$TAG" --format 'value(image_summary.digest)' 2>/dev/null || true)
+          [ "$current" = "${IMAGE#*@}" ] || gcloud artifacts docker tags add "$IMAGE" "${IMAGE%@*}:$TAG"
           bash scripts/deploy-env.sh "${{ inputs.env }}" "${IMAGE%@*}" "$TAG" asva-prod
           echo "$STEP runs \`$TAG\`, digest \`${IMAGE#*@}\`." >> "$GITHUB_STEP_SUMMARY"
       - run: bash scripts/flow.sh "$SCAN_ID" "$STEP" "done" "$TAG"
