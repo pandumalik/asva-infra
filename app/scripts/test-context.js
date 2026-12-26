@@ -72,6 +72,7 @@ spec: { template: { spec: { containers: [{ name: api, image: api }] } } }
     const xss = { scanType: 'SAST', severity: 'HIGH', cwe: ['CWE-79'] };
     assert.strictEqual(ruleJudge(xss, detect.controls).covered, 'none');
     assert.strictEqual(ruleJudge(xss, detect.controls, 'v1').covered, 'full');
+    assert.strictEqual(ruleJudge({ cwe: ['CWE-307'] }, [{ id: 'C1', kind: 'rateLimit' }]).covered, 'partial', 'a rate limit slows password guessing, it does not stop it');
     assert.ok(findings[0].context.recommendation.length > 10);
 
     // 2c. unknown security config is kept raw for the SLM

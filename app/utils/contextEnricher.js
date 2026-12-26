@@ -21,13 +21,15 @@ const SEVERITY_ORDER = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 // CWEs whose payload arrives in the request (RUBRIC.md "input-driven")
 const INPUT_CWES = ['79', '80', '89', '78', '77', '22', '23', '36', '113', '93', '918', '601', '1333', '400', '770', '134', '94', '611', '502', '943', '90', '643', '352', '915', '1321', '117', '20'];
 
-// Rule table v1 (20 Nov 2026). Kept unchanged as the baseline; v2 differs only in WAF-mode extraction.
+// Rule table v1 (20 Nov 2026), the benchmark baseline; v2 differs only in WAF-mode extraction.
+// Defined by the researcher, not derived from a standard. Compared on 27 Dec 2026 with OWASP Top 10:2025 (weakness groups only),
+// OWASP CRS rule groups (what the WAF detects) and the MITRE CWE mitigations. That moved 307 from full to partial; no benchmark case uses 307.
 const RULES = {
-    waf: { full: ['79', '89'], partial: ['78', '77', '94', '22', '23', '36', '611', '918', '90', '643'] },
+    waf: { full: ['79', '89'], partial: ['78', '77', '94', '22', '23', '36', '611', '918', '90', '643'] }, // CRS 941 XSS, 942 SQLi, 932 commands, 930 paths; MITRE rates a firewall "moderate"
     noExternalIngress: { partial: INPUT_CWES },
     ingressAuth: { partial: INPUT_CWES },
-    rateLimit: { full: ['307'], partial: ['400', '770', '799'] },
-    tlsRedirect: { full: ['319'], partial: ['311', '523'] },
+    rateLimit: { partial: ['307', '400', '770', '799'] }, // slows password guessing (Top 10 A07), does not stop it
+    tlsRedirect: { full: ['319'], partial: ['311', '523'] }, // Top 10 A04; MITRE: encrypted channels
     cspHeader: { partial: ['79', '1021'] },
     corsRestricted: { partial: ['352', '942'] },
     readOnlyRootFs: { partial: ['22', '23', '36', '73', '434', '94'] },
