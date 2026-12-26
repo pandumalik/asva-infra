@@ -18,7 +18,7 @@ until docker exec asva-ollama-pull ollama list >/dev/null 2>&1; do sleep 1; done
 for m in "${missing[@]}"; do docker exec asva-ollama-pull ollama pull "$m" 2>&1 | tail -1; done
 root=/root/.ollama/models
 # blobs first, manifests last: a model exists for Ollama only when its manifest does
-for f in $(docker exec asva-ollama-pull sh -c "cd $root && find blobs -type f && find manifests -type f"); do
+for f in $(docker exec asva-ollama-pull sh -c "cd $root && find blobs -type f && find manifests* -type f"); do
   size=$(docker exec asva-ollama-pull stat -c %s "$root/$f")
   for try in 1 2 3; do
     [ "$(k exec deploy/asva-slm -- stat -c %s "/models/models/$f" 2>/dev/null || true)" = "$size" ] && break
