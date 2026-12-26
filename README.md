@@ -96,9 +96,10 @@ SLM=explain node scripts/gate.js gate --image IMAGE --scan-id promote-x --baseli
 | Baseline and gate with all six scanners against the cluster | Yes, from a laptop: 262 findings, 76 held, HOLD, 121 s |
 | Drift comparison | Yes, with planted drift: two findings were removed from the baseline and exactly those two were reported as new. Real drift has not been measured here |
 | A failed scanner or a missing result stops the run | Yes |
-| Approval by issue | Only against a fake GitHub (`scripts/test-approval.js`) |
-| `Release` | Build only; the first run stopped at Snyk because `SNYK_TOKEN` was not set |
-| `Tag Promote` on GitHub, deployment to production | Not yet |
+| `Release` | Yes, on GitHub: `v1.0.4` built, scanned and moved through Dev, SIT and UAT in about 8 minutes |
+| `Tag Promote` up to the decision | Yes, on GitHub: 262 findings, 76 held, HOLD, no new findings minutes after the build |
+| Approval by issue | `/reject` on GitHub: the promotion stopped. `/approve` and the timeout only against a fake GitHub (`scripts/test-approval.js`) |
+| Deployment to production after an approval | Not yet |
 | Language model in the cluster | It starts and answers the gate with a small test model; a full `slm` run not yet |
 
 ## Cost and clean-up
