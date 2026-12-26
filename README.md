@@ -62,7 +62,7 @@ If the token variable is empty, Terraform silently uses the machine's default cr
 
 ## Run the demo
 
-1. Open the dashboard: `.\scripts\tunnel.ps1 -Account YOU@gmail.com`, then <http://localhost:8080/dashboard>. It follows the newest run live: the GitHub steps, the four environments, the scanners, the drift, the decision and the approval.
+1. Open the dashboard: `.\scripts\tunnel.ps1 -Account YOU@gmail.com`, then <http://localhost:8080/dashboard>. After `Stop demo` the start takes about 3 minutes, because the cluster adds a machine first. It follows the newest run live: the GitHub steps, the four environments, the scanners, the drift, the decision and the approval.
 2. Run **Release**. It builds one image, stores what the scanners know about it that day, and moves the same digest through Dev, SIT and UAT.
 3. Run **Tag Promote** with that version, for example `v1.0.1`. All scanners run again on the same digest.
 4. The demo service is always held. An issue opens; comment `/approve` or `/reject` within 30 minutes. After an approval the same digest is deployed to production.
