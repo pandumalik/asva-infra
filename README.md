@@ -61,7 +61,7 @@ If the token variable is empty, Terraform silently uses the machine's default cr
 
 To show real drift, build today and promote the same tag some days later.
 
-**Small language model.** `slm: explain` lets `llama3.2:3b` write the rationale for code findings. `slm: fix` also asks `qwen2.5-coder:3b` for patches. The model advises; it cannot release a held finding.
+**Small language model.** `slm: explain` lets `llama3.2:3b` write the rationale for code findings. `slm: fix` also asks `qwen2.5-coder:3b` for patches. The model advises; it cannot release a held finding. On a laptop CPU, `fix` took about 9 minutes; `off` takes about 30 seconds.
 
 **`record_label`.** Off by default. It stores every held finding as "accepted" and retrains the classifier. In a local test, one such run lowered the held findings of the next run from 61 to 2, so use it only to show learning. To undo it, delete the rows with `"engineerLabelled" = true` and call `GET /retrain`.
 
@@ -85,3 +85,5 @@ The design stays within the [Google Cloud free tier](https://docs.cloud.google.c
 - The API has no login. It is protected only by having no public ports.
 - Terraform state is a local file.
 - "Production" is a temporary cluster on the runner, because GKE nodes are not free.
+- The gate credits the Cloud Armor firewall described in `demo-shop/infra/terraform` and lowers some code findings because of it. The temporary cluster has no Cloud Armor, so this shows how the gate reasons, not that the deployed demo is protected.
+- `VERIFIED` on a suggested fix means automatic checks passed. In our test the model "fixed" the server-side request forgery finding with invented code that does not match the service, and it was still marked `VERIFIED`.

@@ -125,6 +125,7 @@ async function main() {
     }
     if (mode !== 'baseline' && mode !== 'gate') throw new Error(`unknown mode ${mode}`);
 
+    fs.readdirSync(OUT).forEach(f => fs.rmSync(path.join(OUT, f))); // an earlier run's result must never pass for this one's
     await emit('scan.start', { service: SERVICE, language: 'js', helm: mode === 'gate' });
     const response = await decide(mode === 'baseline' ? { findings: await scanImage() } : await scanAll());
     const { totalFindings, holdCount } = response.triageSummary;
