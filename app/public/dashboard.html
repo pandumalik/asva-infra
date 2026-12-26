@@ -195,9 +195,10 @@ const sevPair = (f) => f.contextualSeverity && f.contextualSeverity !== f.severi
 const secs = (ms) => (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s';
 const MAX_ROWS = 400;
 const link = (url, text) => /^https:\/\/github\.com\//.test(url || '') ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : '';
-const STEPS = { // the jobs of .github/workflows/release.yaml and promote.yaml
+const STEPS = { // the jobs of .github/workflows/release.yaml and promote.yaml; service: a scan of a service in another repository
   release: ['Build', 'Scan', 'Baseline', 'Dev', 'SIT', 'UAT'],
   promote: ['Start', 'Re-scan', 'Gate', 'Approval', 'Production'],
+  service: ['Start', 'Scan', 'Gate', 'Approval'],
 };
 const ENVS = { dev: 'Dev', sit: 'SIT', uat: 'UAT', prod: 'Production' };
 

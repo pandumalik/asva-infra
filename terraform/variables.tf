@@ -13,9 +13,9 @@ variable "budget_amount" {
   description = "Monthly budget in whole units of the billing account's own currency; e-mail alerts at 10%, 50% and 100%."
 }
 
-variable "github_repository" {
-  type        = string
-  description = "owner/name of the only GitHub repository allowed to authenticate."
+variable "github_repositories" {
+  type        = list(string)
+  description = "owner/name of every GitHub repository allowed to authenticate, from its main branch only."
 }
 
 variable "region" {

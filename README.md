@@ -53,7 +53,7 @@ for env in dev sit uat prod; do sed "s/\bENV\b/$env/g" k8s/environment.yaml | ku
 
 If the token variable is empty, Terraform silently uses the machine's default credentials. Check it before you apply.
 
-**2. GitHub.** Create the repository with exactly the name in `github_repository`. In *Settings > Secrets and variables > Actions*:
+**2. GitHub.** Create the repository with exactly a name listed in `github_repositories`. In *Settings > Secrets and variables > Actions*:
 
 - *Variables*: the values from `terraform output github_variables`. Optional: `APPROVERS`, the GitHub logins that may accept a risk, comma separated. Default: the repository owner.
 - *Secrets*: `SNYK_TOKEN`. Without it, both Snyk jobs fail and nothing is released. A Snyk personal access token expires, so check its date before a later promotion.
@@ -76,6 +76,12 @@ To show a run again without waiting, pick it under *Replay* on the dashboard. Du
 **Small language model.** `slm: explain` lets `llama3.2:3b` write the rationale for code findings. `slm: fix` also asks `qwen2.5-coder:3b` for patches. The model runs in the cluster only during the run. The first use copies about 2 GB per model into the cluster. The model advises; it cannot release a held finding.
 
 **Learning from your answers.** Every answer is stored as a training label for all held findings of that run, and the classifier is retrained: `/approve` as `Ignore`, `/reject` as `Hold`. No answer in time stores nothing. A High finding is released only when approvals outnumber refusals for its kind (language, layer, severity); a Critical finding is always held. So after more approvals than refusals the next run holds far fewer findings. To start again, delete the rows with `"engineerLabelled" = true` and call `GET /retrain`.
+
+## Scan a service of another repository
+
+`gate.js` also takes the source of a service that is not built here. Set `SERVICE_PATH=<repository>/apps/<go|java|node>/<name>`; its chart is read from `<repository>/helm/<name>`, with the production values. SonarQube, Trivy (dependency files and chart) and Checkov run. There is no image scan, because there is no image, and no Snyk Code: that uploads the source, so the owner of the code must allow it first.
+
+A repository listed in `github_repositories` can do this in its own workflow: check out this repository next to its code and use `.github/actions/asva`, `scripts/gate.js` and `scripts/approval.js`. Keep that workflow in the other repository when its code is private, because logs and issues here are public.
 
 ## Run the gate from a laptop
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ASVA runner for the demo service. Same script in GitHub Actions and on a laptop.
+// ASVA runner for the demo service, or for a service of another repository (SERVICE_PATH). Same script in GitHub Actions and on a laptop.
 //   node scripts/gate.js scan     --tool NAME --image REF --scan-id ID         one scanner, result in out/ (GitHub runs them as parallel jobs)
 //   node scripts/gate.js baseline --image REF --scan-id ID [--scans DIR]       scan at build time and store the result
 //   node scripts/gate.js gate     --image REF --scan-id ID --baseline-id ID [--scans DIR]   full gate at promotion, plus drift since the build
@@ -7,6 +7,7 @@
 //   node scripts/gate.js event    --scan-id ID --stage NAME --data JSON        one line for the dashboard
 // --scans DIR takes the results of earlier "scan" runs; without it every scanner runs here.
 // Env: ASVA_URL (default http://localhost:8080), SLM=off|explain|fix (default off)
+//      SERVICE_PATH=<repository>/apps/<go|java|node>/<name>, with its chart in <repository>/helm/<name>. Only the source is scanned: no image, no --image.
 // Any scanner or API failure exits 1: the gate fails closed.
 const fs = require('fs');
 const http = require('http');
@@ -17,7 +18,14 @@ const { mapVulnerabilities } = require('./transform');
 const ROOT = path.join(__dirname, '..');
 const SHOP = path.join(ROOT, 'demo-shop');
 const OUT = path.join(ROOT, 'out');
-const SERVICE = 'asva-demo-shop';
+const EXTERNAL = process.env.SERVICE_PATH && path.resolve(process.env.SERVICE_PATH);
+const SOURCE = EXTERNAL || SHOP;
+const SERVICE = EXTERNAL ? path.basename(EXTERNAL) : 'asva-demo-shop';
+const LANGUAGE = EXTERNAL ? { go: 'GO', java: 'JAVA', node: 'JS' }[path.basename(path.dirname(EXTERNAL))] : 'JS';
+const CHART = EXTERNAL ? path.join(EXTERNAL, '../../../helm', SERVICE) : path.join(SHOP, 'helm');
+const HAS_CHART = fs.existsSync(CHART);
+// the gate decides about production, so the chart is read with its production values
+const prodValues = HAS_CHART && fs.readdirSync(CHART).filter(f => /^values-(.+-)?prod\.yaml$/.test(f)).sort()[0];
 const URL_BASE = process.env.ASVA_URL || 'http://localhost:8080';
 const SLM = process.env.SLM || 'off';
 
@@ -73,18 +81,25 @@ async function sonarQube() {
             throw new Error(`SonarQube: ${what} took more than 4 minutes`);
         };
         await until('start', async () => (await get('system/status')).status === 'UP');
-        await run('docker', ['run', '--rm', '--network', `container:${name}`, '-v', `${SHOP}:/usr/src:ro`, 'sonarsource/sonar-scanner-cli:11',
+        await run('docker', ['run', '--rm', '--network', `container:${name}`, '-v', `${SOURCE}:/usr/src:ro`, 'sonarsource/sonar-scanner-cli:11',
             '-Dsonar.host.url=http://localhost:9000', `-Dsonar.projectKey=${SERVICE}`, `-Dsonar.login=${login[0]}`, `-Dsonar.password=${login[1]}`,
-            '-Dsonar.working.directory=/tmp/scanner', '-Dsonar.scm.disabled=true']);
+            '-Dsonar.working.directory=/tmp/scanner', '-Dsonar.scm.disabled=true', '-Dsonar.java.binaries=.']); // Java is not compiled here, and the scanner refuses to start without this
         await until('analysis', async () => {
             const { queue, current } = await get(`ce/component?component=${SERVICE}`);
             return !queue.length && current?.status === 'SUCCESS';
         });
-        const { issues, paging } = await get(`issues/search?componentKeys=${SERVICE}&types=VULNERABILITY&ps=500`);
-        const { hotspots, paging: more } = await get(`hotspots/search?projectKey=${SERVICE}&ps=500`);
-        // shortcut: one page of 500; read more pages when a service has that many
-        if (paging.total > 500 || more.total > 500) throw new Error('SonarQube reports more than 500 findings of one kind');
-        return { paging, issues, hotspots };
+        const all = async (route, key) => {
+            const items = [];
+            for (let p = 1, total = 1; items.length < total; p++) {
+                const page = await get(`${route}&ps=500&p=${p}`);
+                if (!page[key].length && items.length < page.paging.total) throw new Error(`SonarQube sent ${items.length} of ${page.paging.total} ${key}`);
+                items.push(...page[key]);
+                total = page.paging.total;
+            }
+            return items;
+        };
+        const issues = await all(`issues/search?componentKeys=${SERVICE}&types=VULNERABILITY`, 'issues');
+        return { paging: {}, issues, hotspots: await all(`hotspots/search?projectKey=${SERVICE}`, 'hotspots') };
     } finally {
         await run('docker', ['rm', '-f', name]);
     }
@@ -98,7 +113,7 @@ async function snykJson(args) {
 }
 
 async function renderChart(file) {
-    fs.writeFileSync(file, await run('helm', ['template', SERVICE, path.join(SHOP, 'helm')]));
+    fs.writeFileSync(file, await run('helm', ['template', SERVICE, CHART, ...(prodValues ? ['-f', path.join(CHART, prodValues)] : [])]));
     return file;
 }
 
@@ -123,9 +138,16 @@ const TOOLS = {
         await renderChart(path.join(dir, 'rendered.yaml'));
         return JSON.parse(await run('trivy', ['config', '--quiet', '--format', 'json', dir]));
     }],
-    'Checkov': ['IAC', async () => JSON.parse(await run('docker', ['run', '--rm', '-v', `${path.join(SHOP, 'helm')}:/helm:ro`,
-        'bridgecrew/checkov:3.3.0', '-d', '/helm', '--framework', 'helm', '-o', 'json'], [0, 1]))],
+    'Checkov': ['IAC', async () => JSON.parse(await run('docker', ['run', '--rm', '-v', `${CHART}:/helm:ro`,
+        'bridgecrew/checkov:3.3.0', '-d', '/helm', '--framework', 'helm', '-o', 'json', ...(prodValues ? ['--var-file', `/helm/${prodValues}`] : [])], [0, 1]))],
+    'Trivy packages': ['SCA', async () => {
+        const report = JSON.parse(await run('trivy', ['fs', '--quiet', '--scanners', 'vuln', '--format', 'json', SOURCE]));
+        if (!report.Results) throw new Error('no dependency list found (go.mod, pom.xml or a lock file)'); // it would look like a clean service
+        return report;
+    }],
 };
+// without an image the packages come from the dependency files; Snyk Code is left out until the owner of the code allows an upload to Snyk
+(EXTERNAL ? ['Snyk Code', 'Snyk Container', 'Trivy image'] : ['Trivy packages']).forEach(tool => delete TOOLS[tool]);
 const scanFile = (dir, tool) => path.join(dir, `scan-${tool.replace(' ', '-')}.json`);
 
 async function scan(tool) {
@@ -133,7 +155,7 @@ async function scan(tool) {
     const [scanType, fn] = TOOLS[tool];
     await emit('scan.stage', { tool, status: 'running' });
     try {
-        const findings = mapVulnerabilities({ language: 'JS', scanType }, await fn());
+        const findings = scanType === 'IAC' && !HAS_CHART ? [] : mapVulnerabilities({ language: LANGUAGE, scanType }, await fn());
         await emit('scan.stage', { tool, status: 'done', findings: findings.length });
         console.log(`${tool}: ${findings.length} findings`);
         return findings;
@@ -147,7 +169,9 @@ async function scan(tool) {
 const loadScans = (dir) => Object.keys(TOOLS).flatMap(tool => JSON.parse(fs.readFileSync(scanFile(dir, tool), 'utf8')));
 
 async function deploymentContext() {
+    if (!HAS_CHART) return {}; // every finding then keeps the scanner's severity
     const manifest = await renderChart(path.join(OUT, 'rendered.yaml'));
+    if (EXTERNAL) return { iacManifest: fs.readFileSync(manifest, 'utf8') };
     const tf = await run('node', [path.join(ROOT, 'app/scripts/terraform-context.js'), '--tf', path.join(SHOP, 'infra/terraform'), '--service', SERVICE, '--helm', manifest]);
     return { iacManifest: fs.readFileSync(manifest, 'utf8'), terraformControls: JSON.parse(tf).controls };
 }
@@ -182,7 +206,8 @@ const say = (line) => { console.log(line); summary.push(line); };
 async function main() {
     const usage = 'usage: gate.js scan|baseline|gate|label|event --scan-id ID [--image REF] [--tool NAME] [--baseline-id ID] [--scans DIR] [--decision approved|rejected] [--stage NAME --data JSON]';
     if (!['scan', 'baseline', 'gate', 'label', 'event'].includes(mode) || !scanId) throw new Error(usage);
-    if (['scan', 'baseline', 'gate'].includes(mode) && !image) throw new Error(usage);
+    if (['scan', 'baseline', 'gate'].includes(mode) && !image && !EXTERNAL) throw new Error(usage);
+    if (!LANGUAGE || !fs.existsSync(SOURCE)) throw new Error(`SERVICE_PATH must be an existing apps/<go|java|node>/<name> folder, not ${SOURCE}`);
     if (!['off', 'explain', 'fix'].includes(SLM)) throw new Error('SLM must be off, explain or fix');
     fs.mkdirSync(OUT, { recursive: true });
 
@@ -213,7 +238,8 @@ async function main() {
         say(`Build-time baseline \`${scanId}\`: ${totalFindings} findings, ${sca} of them known vulnerabilities in the image. The gate would hold ${holdCount}; before production this is a report, not a block.`);
     } else {
         say(`## Gate decision: ${response.overallRecommendation === 'Deploy' ? 'DEPLOY' : 'HOLD'}`);
-        say(`${holdCount} of ${totalFindings} findings are held. Scan \`${scanId}\`, image \`${image}\`.\n`);
+        say(`${holdCount} of ${totalFindings} findings are held. Scan \`${scanId}\`, ${image ? `image \`${image}\`` : `service \`${SERVICE}\``}.\n`);
+        if (!HAS_CHART) say('This service has no Helm chart: its deployment was not scanned.\n');
         if (baselineId) {
             const drift = await api('/compare', { uatScanId: scanId, devScanId: baselineId, repositoryName: SERVICE });
             const isPackage = v => v.scanType === 'SCA';
