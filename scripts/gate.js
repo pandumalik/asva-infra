@@ -227,7 +227,7 @@ async function main() {
         }
         say('\n| Held finding | Layer | Scanner severity | In this deployment |\n|---|---|---|---|');
         response.detailedDecisions.filter(d => d.decision === 'Hold').slice(0, 40).forEach(({ vulnerability: v }) =>
-            say(`| ${v.vulnerabilityName.replace(/[|\n]/g, ' ').slice(0, 110)} | ${v.scanType} | ${v.severity} | ${v.slmVulnScoring} |`));
+            say(`| ${v.cveId ? v.cveId + ' ' : ''}${v.vulnerabilityName.replace(/[|\n]/g, ' ').slice(0, 110)} | ${v.scanType} | ${v.severity} | ${v.slmVulnScoring} |`));
         if (SLM === 'fix') await suggestFixes(response);
         fs.writeFileSync(path.join(OUT, 'report.pdf'), await api('/report', { scanId, repositoryName: SERVICE }, { raw: true }));
     }

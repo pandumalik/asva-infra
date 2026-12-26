@@ -12,7 +12,7 @@ const { emit } = require('../utils/events');
 const brief = (v, i) => ({
     i, name: String(v.vulnerabilityName || '').slice(0, 160), scanType: v.scanType, severity: v.severity,
     contextualSeverity: v.contextualSeverity || null, slmVulnScoring: v.slmVulnScoring || v.severity, cwe: [].concat(v.cwe || []).join(', ') || v.cweId || null,
-    file: v.filePath || null, line: v.lineRange?.start || null,
+    cve: v.cveId || null, file: v.filePath || null, line: v.lineRange?.start || null,
 });
 const { slmConfig } = require('../config');
 

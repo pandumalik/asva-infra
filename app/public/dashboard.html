@@ -157,7 +157,7 @@ tr.Hold td:first-child { box-shadow: 3px 0 0 var(--hold) inset; }
 
   <div class="share">
     <strong>Gate outcome</strong> <span class="meta" id="sharetxt"></span>
-    <button id="pdf" hidden style="float:right">PDF report</button>
+    <button id="pdf" hidden>PDF report</button>
     <div class="bar"><div id="bar-hold" style="width:0;background:var(--hold)"></div><div id="bar-ignore" style="width:0;background:var(--ok)"></div></div>
     <div class="legend">Hold = blocks promotion (sent to remediation) · Ignore = non-blocking, recorded in the report</div>
   </div>
@@ -220,6 +220,8 @@ function reset(scanId) {
   setVerdict('running', 'RUNNING');
 }
 function setVerdict(cls, text) { const v = $('verdict'); v.className = 'verdict ' + cls; v.textContent = text; }
+// before production the same decision is a report, not a block
+const decided = (overall) => S.steps === STEPS.release ? setVerdict('running', `BASELINE: WOULD ${overall === 'Hold' ? 'HOLD' : 'PASS'}`) : setVerdict(overall, overall === 'Hold' ? 'HOLD' : 'DEPLOY');
 function stage(id, status, t) {
   const el = $('st-' + id); const rec = S.stages[id] = S.stages[id] || {};
   if (status === 'running' && !rec.start) rec.start = t;
@@ -246,7 +248,7 @@ function renderRows() {
   const list = S.findings.filter(f => !holdOnly || f.decision === 'Hold')
     .sort((a, b) => (a.decision === 'Hold' ? 0 : 1) - (b.decision === 'Hold' ? 0 : 1));
   $('rows').innerHTML = list.slice(0, MAX_ROWS).map(f => `<tr class="${esc(f.decision)}"><td>${num(f.i) + 1}</td><td>${sevPair(f)}</td><td>${esc(f.scanType)}</td>
-    <td class="name">${esc(f.name)}${f.file ? `<div class="meta">${esc(f.file)}${f.line ? ':' + esc(f.line) : ''}</div>` : ''}</td><td><span class="badge ${esc(f.decision)}">${esc(f.decision)}</span></td></tr>`).join('')
+    <td class="name">${f.cve ? esc(f.cve) + ' ' : ''}${esc(f.name)}${f.file ? `<div class="meta">${esc(f.file)}${f.line ? ':' + esc(f.line) : ''}</div>` : ''}</td><td><span class="badge ${esc(f.decision)}">${esc(f.decision)}</span></td></tr>`).join('')
     + (list.length > MAX_ROWS ? `<tr><td colspan="5" class="meta">… ${list.length - MAX_ROWS} more (see PDF report)</td></tr>` : '');
 }
 function renderFlow() {
@@ -356,7 +358,7 @@ function handle(e) {
       $('bar-ignore').textContent = `Ignore ${n - hold} (${pi.toFixed(2)}%)`;
       $('sharetxt').textContent = `${e.findings.length} findings`;
       $('gatesum').innerHTML += kv('Hold', hold, 'hold') + kv('Ignore', e.findings.length - hold, 'ok');
-      setVerdict(e.overall, e.overall === 'Hold' ? 'HOLD' : 'DEPLOY');
+      decided(e.overall);
       break;
     }
     case 'slm.start':
@@ -385,7 +387,7 @@ function handle(e) {
       else { $('st-slm').className = 'stage skipped'; $('st-slm').querySelector('.st').textContent = e.overall === 'Hold' ? 'off' : 'not needed'; }
       $('gatesum').innerHTML += kv('gate time', secs(e.gateMs));
       if (e.slm) $('slmsum').innerHTML = kv('patches generated', num(e.slm.runs)) + kv('verified', num(e.slm.verified), 'ok') + kv('avg latency', secs(e.slm.avgLatencyMs));
-      setVerdict(e.overall, e.overall === 'Hold' ? 'HOLD' : 'DEPLOY');
+      decided(e.overall);
       break;
   }
 }
