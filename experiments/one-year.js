@@ -8,10 +8,10 @@ const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const { idOf, toLabels } = require('../scripts/answers');
 
-const WEEKS = 52, SCANS_PER_WEEK = 4;
+const WEEKS = 52; // every service is promoted once a week, as the owner reports for the real services
 const NEW_PER_WEEK = 32 / 6 / (30 / 7); // new High and Critical per service: measured on six unchanged services, 21 Nov to 21 Dec 2026
 const FIXED_AFTER_REFUSAL = 0.8;        // assumed: share of refused findings that is gone at the next scan of the service
-const GONE_ANYWAY = 0.1;                // assumed: share of the others that disappears between two scans, through ordinary updates
+const GONE_ANYWAY = 0.024;              // assumed: share of the others that disappears in a week through ordinary updates, about 10% a month
 const ATTACK_PER_WEEK = 0.002;          // assumed: chance that a public attack appears for a CVE, about one in ten per year
 const POLICIES = { weakness: (f) => f.cweId, team: (f) => `${f.repositoryName}|${f.cweId}`, random: (f) => `${f.repositoryName}|${idOf(f)}` };
 const ARMS = {
@@ -22,6 +22,7 @@ const ARMS = {
     medium: { medium: true },                               // Medium is held until it is answered
     quiet: { news: 0.1 }, quietCritical90: { news: 0.1, critical: 90 }, // a tenth of the new findings
 };
+const ONLY = { team: ['today', 'memory', 'critical90'], random: ['today', 'memory'] }; // the other setups run with the first policy only, to save time
 
 // a number between 0 and 1 that depends only on its arguments, so every arm meets the same events
 function chance(...parts) {
@@ -50,13 +51,15 @@ function readScans(file) {
 
 async function simulate(file, policy, armName, seed) {
     const arm = ARMS[armName], wrong = arm.wrong ?? 0.05, APP = path.join(__dirname, '../app/');
+    const byFinding = new Map(), remember = (f) => `${f.repositoryName}|${f.severity}|${idOf(f)}`;
     let rows = [], usable = [];
     require.cache[require.resolve(APP + 'utils/db')] = { exports: { loadDataFromDB: async () => usable, loadDataFromFile: () => usable } };
+    if (arm.memory) require(APP + 'config').NUM_TREES_RF = 1; // it never looks at the forest
     const { getModels } = require(APP + 'models'), ml = require(APP + 'utils/ml');
-    const templates = readScans(file), stock = templates.map(t => t.map((f, i) => ({ ...f, key: `${f.repositoryName}|old${i}` }))), lastScan = templates.map(() => 0);
+    const templates = readScans(file), stock = templates.map(t => t.map((f, i) => ({ ...f, key: `${f.repositoryName}|old${i}` })));
     const attacked = new Map(); // CVE -> week of the public attack
     const mustHold = (f) => attacked.has(f.cveId) || chance(seed, 'policy', policy, POLICIES[policy](f)) < 0.5;
-    const answersFor = (f, week, days) => rows.filter(r => r.repositoryName === f.repositoryName && r.severity === f.severity && idOf(r) === idOf(f) && (week - r.week) * 7 <= days);
+    const answersFor = (f, week, days) => (byFinding.get(remember(f)) || []).filter(r => (week - r.week) * 7 <= days);
     const accepted = (list) => new Set(list.filter(r => r.deploymentDecision === 'Ignore').map(r => r.scanId)).size > new Set(list.filter(r => r.deploymentDecision === 'Hold').map(r => r.scanId)).size;
     const decide = (f, week) => {
         if (f.severity === 'MEDIUM') return arm.medium && !accepted(answersFor(f, week, Infinity)) ? 'Hold' : 'Ignore';
@@ -69,15 +72,12 @@ async function simulate(file, policy, armName, seed) {
     for (let week = 1; week <= WEEKS; week++) {
         stock.flat().filter(f => f.cveId && !attacked.has(f.cveId)).forEach(f => { if (chance(seed, 'attack', f.cveId, week) < ATTACK_PER_WEEK) attacked.set(f.cveId, week); });
         await train(week);
-        // the four services of the week; the order is the same in every arm
-        const turn = templates.map((_, i) => i).sort((a, b) => chance(seed, 'turn', week, a) - chance(seed, 'turn', week, b)).slice(0, SCANS_PER_WEEK);
-        for (const i of turn) {
+        for (const i of templates.keys()) {
             const name = templates[i][0].repositoryName, scanId = `${name}-${week}`, serious = templates[i].filter(f => f.severity !== 'MEDIUM');
             const share = templates[i].length / serious.length;
             // new findings look like the ones the service already has; a new package finding is a new CVE
-            const count = poisson(NEW_PER_WEEK * (arm.news ?? 1) * (week - lastScan[i]) * (lastScan[i] ? share : 0), seed, 'new', name, week);
+            const count = poisson(week === 1 ? 0 : NEW_PER_WEEK * (arm.news ?? 1) * share, seed, 'new', name, week);
             for (let n = 0; n < count; n++) { const t = templates[i][Math.floor(chance(seed, 'pick', name, week, n) * templates[i].length)]; stock[i].push({ ...t, cveId: t.cveId && `NEW-${name}-${week}-${n}`, key: `${name}|${week}|${n}` }); }
-            lastScan[i] = week;
             const found = stock[i], decisions = found.map(f => ({ vulnerability: { ...f, slmVulnScoring: f.severity }, decision: decide(f, week) }));
             const held = decisions.filter(d => d.decision === 'Hold').map(d => d.vulnerability), top = decisions.filter(d => d.vulnerability.severity !== 'MEDIUM');
             const bad = top.filter(d => mustHold(d.vulnerability)), passed = bad.filter(d => d.decision === 'Ignore'), high = top.filter(d => d.vulnerability.severity === 'HIGH');
@@ -91,7 +91,11 @@ async function simulate(file, policy, armName, seed) {
             });
             const says = (f) => (chance(seed, 'mistake', scanId, idOf(f)) < wrong) !== mustHold(f); // true: refuse
             const refused = [...new Set(held.filter(says).map(idOf))];
-            if (held.length) toLabels(decisions, refused.length ? 'rejected' : 'approved', refused).forEach(d => rows.push({ ...d.vulnerability, scanId, week, deploymentDecision: d.userDecision }));
+            if (held.length) toLabels(decisions, refused.length ? 'rejected' : 'approved', refused).forEach(d => {
+                const row = { ...d.vulnerability, scanId, week, deploymentDecision: d.userDecision }, k = remember(row);
+                rows.push(row);
+                byFinding.set(k, (byFinding.get(k) || []).concat(row));
+            });
             stock[i] = found.filter(f => chance(seed, 'gone', f.key, week) >= (refused.includes(idOf(f)) ? FIXED_AFTER_REFUSAL : GONE_ANYWAY));
         }
     }
@@ -116,9 +120,8 @@ async function main() {
     if (arms.some(a => !(a in ARMS))) throw new Error(`arms are ${Object.keys(ARMS).join(', ')}`);
     fs.mkdirSync(out, { recursive: true });
     const git = (...a) => execFileSync('git', ['-C', __dirname, ...a], { encoding: 'utf8' }).trim();
-    fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify({ date: new Date().toISOString(), commit: git('rev-parse', 'HEAD'), uncommittedChanges: git('status', '--porcelain', '--untracked-files=no') !== '', weeks: WEEKS, scansPerWeek: SCANS_PER_WEEK, seeds: Number(seeds), arms, assumed: { NEW_PER_WEEK, FIXED_AFTER_REFUSAL, GONE_ANYWAY, ATTACK_PER_WEEK } }, null, 1) + '\n');
-    // the control needs only the two setups that learn in different ways
-    const jobs = Object.keys(POLICIES).flatMap(p => arms.filter(a => p !== 'random' || ['today', 'memory'].includes(a)).flatMap(a => Array.from({ length: Number(seeds) }, (_, s) => [p, a, s + 1])));
+    fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify({ date: new Date().toISOString(), commit: git('rev-parse', 'HEAD'), uncommittedChanges: git('status', '--porcelain', '--untracked-files=no') !== '', weeks: WEEKS, seeds: Number(seeds), arms, assumed: { NEW_PER_WEEK, FIXED_AFTER_REFUSAL, GONE_ANYWAY, ATTACK_PER_WEEK } }, null, 1) + '\n');
+    const jobs = Object.keys(POLICIES).flatMap(p => arms.filter(a => !ONLY[p] || ONLY[p].includes(a)).flatMap(a => Array.from({ length: Number(seeds) }, (_, s) => [p, a, s + 1])));
     const results = [];
     const worker = async () => { for (let j; (j = jobs.shift());) results.push(...await new Promise((ok, no) => execFile(process.execPath, [__filename, file, 'one', ...j].map(String), { maxBuffer: 1e8 }, (e, so, se) => (e ? no(new Error(se || e.message)) : ok(JSON.parse(so)))))); };
     await Promise.all(Array.from({ length: Math.max(1, require('os').cpus().length - 1) }, worker));
