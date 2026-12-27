@@ -42,3 +42,60 @@ Written before the run. Known before: the first and the last promotion of one re
 | 5 | Expiry after 90 days removes at least half of the released findings that have a public attack, and the engineer is asked at least 20% more | Old approvals are asked again |
 | 6 | With 30% wrong answers, wrong releases are at least three times as many as with 5% | Every wrong approval stays until the finding disappears |
 | 7 | Holding Medium at least doubles the number of questions | There are more Medium than High and Critical findings together |
+
+## Result
+
+Weeks 13 to 52, rule `weakness`:
+
+| Setup | DEPLOY by itself | Questions per promotion | of these asked before | High and Critical findings wrongly released |
+|---|---|---|---|---|
+| **Gate of today** | 8.5% | 3.2 | 1.9 | 3.3% |
+| Memory only, no forest | 8.8% | 3.1 | 1.8 | 6.9% |
+| Approvals expire after 90 days | 4.1% | 4.5 | 3.1 | **0.9%** |
+| Approvals expire after 30 days | 0.9% | 6.5 | 5.2 | 0.3% |
+| Critical accepted for 30 days | 17.2% | 2.0 | 0.7 | 3.3% |
+| Critical accepted for 90 days | **22.5%** | **1.6** | 0.3 | 3.6% |
+| 15% wrong answers | 12.1% | 2.3 | 0.9 | 5.8% |
+| 30% wrong answers | 13.1% | 2.1 | 0.7 | 14.5% |
+| Medium held too | 1.8% | 4.5 | 1.9 | 3.3% |
+| Few new findings | 49.5% | 0.9 | 0.8 | 5.2% |
+| Few new findings, Critical accepted for 90 days | 80.5% | 0.3 | 0.2 | 5.0% |
+
+![Three measures for every setup](figure-6-one-year.png)
+
+The rule `team` gives nearly the same: 9.2% DEPLOY and 3.6% wrongly released today, 7.2% wrongly released with memory only, 22.4% DEPLOY with Critical accepted for 90 days.
+
+Wrongly released are findings that must be fixed. The same finding counts again in every promotion until it is gone.
+
+## Expectation against result
+
+| # | Expected | Result | Match |
+|---|---|---|---|
+| 1 | DEPLOY by itself in less than 5% | 8.5% | **No**, still rare, but more than expected |
+| 2 | Critical accepted for 90 days: +5 to 15 points, more than +30 in the quiet variant | +14.0 and +31.0 points | **Yes**, the second one only just (20 to 39 in single repeats) |
+| 3 | No decision changes when trained again | 0 changes in 160 simulations | **Yes** |
+| 4 | The forest beats memory, by less than in v3 | 3.3% against 6.9% wrongly released, better in all 10 repeats. That is about half, as in v3 | **Partly**: it beats memory, but the gap did not shrink |
+| 5 | 90 days: at least half of the released findings with a public attack gone, at least 20% more questions | 72% gone, 40% more questions | **Yes** |
+| 6 | 30% wrong answers: at least three times as many wrong releases | 14.5% against 3.3%, more than four times | **Yes** |
+| 7 | Holding Medium at least doubles the questions | +43%. In the first 12 weeks +65% | **No**, less than expected: Medium is asked once and then remembered |
+
+## What nobody expected
+
+- **A DEPLOY of the gate is not a clean bill.** 44% of the promotions that the gate of today released by itself contained at least one finding that should have been fixed.
+- **Old approvals are the main reason.** 81% of the wrong releases are findings that were rightly accepted and got a public attack later. The gate never asks about them again.
+- **18% of all promotions are held only because of Critical findings that the engineer had already accepted.** More than half of all questions had been answered before.
+- **Careless answers look like success.** With more wrong answers the gate says DEPLOY more often and asks less, while more is wrongly released. The number of automatic DEPLOYs alone must never be used to show that the gate works well.
+
+## How to read this
+
+The start and the rate of new findings are real. What must be fixed, how fast teams fix it and how often a public attack appears are assumed. The share of wrong releases depends directly on the assumed attack rate: without any public attack, today's 3.3% would be about 0.6%. So the comparison between setups is more reliable than the absolute numbers. None of this is the accuracy of ASVA.
+
+## What we do with it
+
+- The gate stays as it is (decision of the owner, 27 December 2026).
+- Expiring approvals and accepting one exact Critical for a limited time stay future work, now with numbers for the reason: one makes the gate safer, the other asks less. They were not tested together.
+- Points 3 (real engineers) and 8 (`/reject` with IDs on GitHub) are still open.
+
+## Files
+
+`weeks.csv` (totals per week over all services), `summary.txt`, `run.json`. Code: git tag `experiment-v4`; after the run the script was changed to write weekly totals only, and three simulations were repeated with identical rows. The single promotions are kept outside this public repository, because their first week shows the finding counts of real services.

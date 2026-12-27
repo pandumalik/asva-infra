@@ -68,7 +68,6 @@ async function simulate(file, policy, armName, seed) {
     };
     const train = async (week) => { usable = rows.filter(r => r.severity !== 'MEDIUM' && !(arm.expire && r.deploymentDecision === 'Ignore' && (week - r.week) * 7 > arm.expire)); await ml.trainAndLoadModels(); };
     const out = [];
-    let made = 0;
     for (let week = 1; week <= WEEKS; week++) {
         stock.flat().filter(f => f.cveId && !attacked.has(f.cveId)).forEach(f => { if (chance(seed, 'attack', f.cveId, week) < ATTACK_PER_WEEK) attacked.set(f.cveId, week); });
         await train(week);
@@ -84,7 +83,7 @@ async function simulate(file, policy, armName, seed) {
             const known = (f) => accepted(answersFor(f, week, Infinity));
             const right = (list) => list.filter(d => (d.decision === 'Hold') === mustHold(d.vulnerability)).length;
             out.push({
-                policy, arm: armName, seed, week, findings: top.length, high: high.length, highRight: right(high), deploy: held.length ? 0 : 1, clean: bad.length ? 0 : 1,
+                policy, arm: armName, seed, week, findings: top.length, high: high.length, highRight: right(high), runs: 1, deploy: held.length ? 0 : 1, deployWrong: !held.length && passed.length ? 1 : 0, clean: bad.length ? 0 : 1,
                 asked: new Set(held.map(idOf)).size, askedAgain: new Set(held.filter(known).map(idOf)).size, askedMedium: new Set(held.filter(f => f.severity === 'MEDIUM').map(idOf)).size,
                 onlyAcceptedCritical: held.length && held.every(f => f.severity === 'CRITICAL' && known(f)) ? 1 : 0,
                 wrongRelease: passed.length, wrongCritical: passed.filter(d => d.vulnerability.severity === 'CRITICAL').length, attackedReleased: passed.filter(d => attacked.has(d.vulnerability.cveId)).length,
@@ -103,8 +102,10 @@ async function simulate(file, policy, armName, seed) {
     await train(WEEKS);
     const open = stock.flat().filter(f => f.severity === 'HIGH'), before = open.map(f => decide(f, WEEKS));
     await train(WEEKS);
+    out.forEach(r => { r.flips = 0; });
     out[out.length - 1].flips = open.filter((f, k) => decide(f, WEEKS) !== before[k]).length;
-    return out;
+    // one row per week, summed over all services: single services must not be recognisable
+    return Array.from({ length: WEEKS }, (_, w) => out.filter(r => r.week === w + 1).reduce((a, b) => Object.fromEntries(Object.keys(b).map(k => [k, ['policy', 'arm', 'seed', 'week'].includes(k) ? b[k] : a[k] + b[k]]))));
 }
 
 async function main() {
@@ -115,7 +116,7 @@ async function main() {
         return log(JSON.stringify(await simulate(file, policy, arm, Number(seed))));
     }
     if (!out) throw new Error('usage: one-year.js SCANS.sql OUT_DIR [SEEDS] [ARM,ARM,...]');
-    if (fs.existsSync(path.join(out, 'runs.csv'))) throw new Error(`${out} already holds a result; use a new folder`);
+    if (fs.existsSync(path.join(out, 'weeks.csv'))) throw new Error(`${out} already holds a result; use a new folder`);
     const arms = only ? only.split(',') : Object.keys(ARMS);
     if (arms.some(a => !(a in ARMS))) throw new Error(`arms are ${Object.keys(ARMS).join(', ')}`);
     fs.mkdirSync(out, { recursive: true });
@@ -125,15 +126,15 @@ async function main() {
     const results = [];
     const worker = async () => { for (let j; (j = jobs.shift());) results.push(...await new Promise((ok, no) => execFile(process.execPath, [__filename, file, 'one', ...j].map(String), { maxBuffer: 1e8 }, (e, so, se) => (e ? no(new Error(se || e.message)) : ok(JSON.parse(so)))))); };
     await Promise.all(Array.from({ length: Math.max(1, require('os').cpus().length - 1) }, worker));
-    const cols = Object.keys(results[0]).filter(c => c !== 'flips').concat('flips');
-    fs.writeFileSync(path.join(out, 'runs.csv'), [cols, ...results.map(r => cols.map(c => r[c] ?? ''))].join('\n') + '\n');
+    const cols = Object.keys(results[0]);
+    fs.writeFileSync(path.join(out, 'weeks.csv'), [cols, ...results.map(r => cols.map(c => r[c]))].join('\n') + '\n');
     // the first 12 weeks are left out: the gate has no answers yet
     const sum = (list, k) => list.reduce((s, r) => s + (r[k] || 0), 0);
     for (const p of Object.keys(POLICIES)) for (const a of arms) {
         const all = results.filter(r => r.policy === p && r.arm === a), late = all.filter(r => r.week > 12);
         if (!all.length) continue;
-        const pct = (k, of) => (100 * sum(late, k) / of).toFixed(1), per = (k) => (sum(late, k) / late.length).toFixed(2), n = late.length;
-        console.log(`${p.padEnd(9)} ${a.padEnd(11)} DEPLOY ${pct('deploy', n)}% (clean ${pct('clean', n)}%, only accepted Critical ${pct('onlyAcceptedCritical', n)}%) | per run: findings ${per('findings')} asked ${per('asked')} again ${per('askedAgain')} Medium ${per('askedMedium')} | wrongly released ${pct('wrongRelease', sum(late, 'findings'))}% of findings, per run ${per('wrongRelease')}, Critical ${per('wrongCritical')}, attacked ${per('attackedReleased')} | High right ${pct('highRight', sum(late, 'high'))}% | flips ${sum(all, 'flips')}`);
+        const pct = (k, of) => (100 * sum(late, k) / of).toFixed(1), per = (k) => (sum(late, k) / n).toFixed(2), n = sum(late, 'runs');
+        console.log(`${p.padEnd(9)} ${a.padEnd(11)} DEPLOY ${pct('deploy', n)}% (with a wrong release inside ${pct('deployWrong', n)}%, clean ${pct('clean', n)}%, only accepted Critical ${pct('onlyAcceptedCritical', n)}%) | per run: findings ${per('findings')} asked ${per('asked')} again ${per('askedAgain')} Medium ${per('askedMedium')} | wrongly released ${pct('wrongRelease', sum(late, 'findings'))}% of findings, per run ${per('wrongRelease')}, Critical ${per('wrongCritical')}, attacked ${per('attackedReleased')} | High right ${pct('highRight', sum(late, 'high'))}% | flips ${sum(all, 'flips')}`);
     }
 }
 main().catch(e => { console.error(e.message); process.exit(1); });

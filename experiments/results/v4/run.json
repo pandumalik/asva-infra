@@ -1,0 +1,26 @@
+{
+ "date": "2026-12-27T04:18:58.722Z",
+ "commit": "eaeb798f4faf48c6c6b2b79940c7b8db6e21790c",
+ "uncommittedChanges": false,
+ "weeks": 52,
+ "seeds": 10,
+ "arms": [
+  "today",
+  "memory",
+  "expire90",
+  "expire30",
+  "critical30",
+  "critical90",
+  "wrong15",
+  "wrong30",
+  "medium",
+  "quiet",
+  "quietCritical90"
+ ],
+ "assumed": {
+  "NEW_PER_WEEK": 1.2444444444444445,
+  "FIXED_AFTER_REFUSAL": 0.8,
+  "GONE_ANYWAY": 0.024,
+  "ATTACK_PER_WEEK": 0.002
+ }
+}
