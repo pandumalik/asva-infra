@@ -8,7 +8,8 @@ const USE_DATABASE = process.env.USE_DATABASE;
 const NUM_TREES_RF = 50;
 const targetAttribute = 'deploymentDecision';
 // repositoryName: an engineer's answer is about one service, so the trees must be able to tell services apart
-const features = ['severity', 'scanType', 'language', 'exploitability', 'ingressExposure', 'privilegedContext', 'filesystemMutability', 'repositoryName'];
+// cweId: the type of weakness (CWE for packages, scanner rule for code and configuration)
+const features = ['severity', 'scanType', 'language', 'exploitability', 'ingressExposure', 'privilegedContext', 'filesystemMutability', 'repositoryName', 'cweId'];
 const metadataFeatures = ['"scanId"', '"repositoryName"'];
 
 const dbConfig = {

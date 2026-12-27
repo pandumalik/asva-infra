@@ -42,7 +42,8 @@ const isCritical = (item) => item.severity === 'CRITICAL' || effectiveSeverity(i
 // Engineers are asked only about held findings, so labels say nothing about severities that were never held:
 // without this, one stored refusal (only Hold labels) would hold every Low finding too.
 // And a held kind of finding is released only when approvals outnumber refusals for it in the same service: on a tie the forest is a coin flip, and a kind nobody answered yet has no lead at all.
-const answerKey = (item) => `${item.repositoryName}|${clusterKey(item)}`;
+// The kind is the exact vulnerability for a package, so a newly published one is always held, and the scanner rule for code and configuration.
+const answerKey = (item) => `${item.repositoryName}|${clusterKey(item)}|${item.cveId || item.cweId}`;
 const failsafeRules = (item) => {
     const { severities, refusalLead } = getModels();
     return !!severities && (!severities.has(effectiveSeverity(item)) || (failsafe(item) === 'Hold' && !(refusalLead[answerKey(item)] < 0)));

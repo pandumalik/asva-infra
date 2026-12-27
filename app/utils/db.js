@@ -9,7 +9,7 @@ async function loadDataFromDB() {
         // quoted: the camelCase columns ("scanType", a4-a7) are case-sensitive in PostgreSQL
         const cols = features.map(f => f === 'severity' ? 'COALESCE("SLM_VULN_SCORING", severity) AS severity' : `"${f}"`);
         // only engineer decisions are labels; gate runs stored by CI carry the model's own label
-        const res = await client.query(`SELECT ${cols.join(', ')}, "scanId", "${targetAttribute}" FROM vulnerabilities WHERE "engineerLabelled" IS TRUE`);
+        const res = await client.query(`SELECT ${cols.join(', ')}, "scanId", "cveId", "${targetAttribute}" FROM vulnerabilities WHERE "engineerLabelled" IS TRUE`);
         console.log(`Successfully fetched ${res.rows.length} records from DB.`);
         return res.rows;
     } catch (error) {
