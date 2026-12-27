@@ -17,15 +17,20 @@ const POLICIES = {
     weakness: (f) => f.dangerous && (f.ingressExposure === 1 || f.privilegedContext === 1),
     // every team accepts other weaknesses: needs weakness type and service
     team: (f) => f.teamRefuses,
+    // as weakness, but half of the services change their exposure to the internet after round CHANGE_AT
+    change: (f) => POLICIES.weakness(f),
     // control: there is nothing to learn, so accuracy must stay near 50%
     random: (f) => f.coin,
 };
+const CHANGE_AT = 50;
 const WRONG_ANSWERS = 0.05; // share of answers in which the engineer makes a mistake
 const ALL = ['severity', 'scanType', 'language', 'exploitability', 'ingressExposure', 'privilegedContext', 'filesystemMutability', 'repositoryName', 'cweId'];
 // ml: the forest alone, trained on an answer for every finding. gate: the deployed rules, which learn only from what they held.
 const ARMS = { hold: null, ml7: { features: ALL.slice(0, 7) }, ml9: { features: ALL },
     ml9small: { features: ALL, trees: 10 }, id3: { features: ALL, trees: 1, id3: true },
-    gateFinding: { features: ALL, gate: 'finding' }, gateRun: { features: ALL, gate: 'run' }, gateNamed: { features: ALL, gate: 'named' } };
+    gateFinding: { features: ALL, gate: 'finding' }, gateRun: { features: ALL, gate: 'run' }, gateNamed: { features: ALL, gate: 'named' },
+    // without ML. memory: the deployed answer rule alone. lookup: majority of the answers for the same service and weakness type
+    memory: { features: ALL, trees: 1, gate: 'named', memory: true }, lookup: { lookup: true } };
 
 function rng(seed) { // mulberry32
     return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -40,16 +45,22 @@ function world(policy, seed) {
         refuses: new Set(Object.values(rules).flat().filter(() => r() < 0.5)),
     }));
     let n = 0;
+    const judge = (f, hidden) => (POLICIES[policy]({ ...f, ...hidden }) ? 'Hold' : 'Ignore'), secrets = new Map();
     const finding = (service) => {
         const { refuses, ...facts } = service, scanType = pick(['SCA', 'SCA', 'SCA', 'SAST', 'IAC']), cweId = pick(rules[scanType]);
         const f = { ...facts, severity: 'HIGH', scanType, cweId, cveId: scanType === 'SCA' ? `CVE-${++n}` : null, exploitability: scanType === 'SAST' ? bit() : null };
-        f.truth = POLICIES[policy]({ ...f, dangerous: dangerous.has(cweId), teamRefuses: refuses.has(cweId), coin: r() < 0.5 }) ? 'Hold' : 'Ignore';
+        const hidden = { dangerous: dangerous.has(cweId), teamRefuses: refuses.has(cweId), coin: r() < 0.5 };
+        f.truth = judge(f, hidden);
+        secrets.set(f, hidden);
         return f;
     };
     const stock = services.map(s => Array.from({ length: 12 }, () => finding(s)));
+    const test = Array.from({ length: 400 }, () => finding(pick(services)));
     return {
-        stock,
-        test: Array.from({ length: 400 }, () => finding(pick(services))),
+        stock, test,
+        change() { // the findings stay the same, only the deployment around them changes
+            services.forEach((s, i) => { if (i % 2) return; s.ingressExposure = 1 - s.ingressExposure; stock[i].concat(test.filter(f => f.repositoryName === s.repositoryName)).forEach(f => { f.ingressExposure = s.ingressExposure; f.truth = judge(f, secrets.get(f)); }); });
+        },
         // an unchanged service keeps its findings; two are fixed and three are new at every scan
         scan() { const i = Math.floor(r() * services.length); stock[i] = stock[i].slice(2).concat(finding(services[i]), finding(services[i]), finding(services[i])); return stock[i]; },
         answer: (truth) => (r() < WRONG_ANSWERS ? (truth === 'Hold' ? 'Ignore' : 'Hold') : truth),
@@ -64,9 +75,11 @@ async function simulate(policy, armName, seed, rounds) {
     const config = require(APP + 'config'), { features } = config;
     if (arm?.trees) config.NUM_TREES_RF = arm.trees; // before ml.js reads it
     const { getModels, setModels } = require(APP + 'models'), ml = require(APP + 'utils/ml');
-    if (arm) features.splice(0, features.length, ...arm.features);
+    if (arm?.features) features.splice(0, features.length, ...arm.features);
     Math.random = rng(seed); // the forest draws from it
-    const decide = (f) => (!arm ? 'Hold' : arm.id3 ? ml.predict(getModels().id3, f) : ml.predictWithRandomForest(getModels().rf, f));
+    let table = new Map();
+    const kind = (f) => `${f.repositoryName}|${f.scanType}|${f.cweId}`;
+    const decide = (f) => (!arm ? 'Hold' : arm.lookup ? (table.get(kind(f)) < 0 ? 'Ignore' : 'Hold') : arm.memory ? (rows.length ? ml.predict('Ignore', f) : 'Hold') : arm.id3 ? ml.predict(getModels().id3, f) : ml.predictWithRandomForest(getModels().rf, f));
     const score = (list) => {
         const d = list.map(f => [f.truth, decide(f)]), share = (t, x) => d.filter(([a, b]) => a === t && b === x).length / d.length;
         return { accuracy: share('Hold', 'Hold') + share('Ignore', 'Ignore'), unsafe: share('Hold', 'Ignore'), needless: share('Ignore', 'Hold') };
@@ -74,14 +87,18 @@ async function simulate(policy, armName, seed, rounds) {
     for (let round = 0; round <= rounds; round++) {
         // without the gate the labels do not depend on the decisions, so measuring every fifth round gives the same curve sooner
         const measure = arm?.gate || round % 5 === 0;
-        if (arm && measure) {
+        if (policy === 'change' && round === CHANGE_AT + 1) w.change();
+        if (arm?.lookup) {
+            table = new Map();
+            rows.forEach(d => table.set(kind(d), (table.get(kind(d)) || 0) + (d.deploymentDecision === 'Hold' ? 1 : -1)));
+        } else if (arm && measure) {
             await ml.trainAndLoadModels();
             if (!arm.gate && rows.length) setModels({ ...getModels(), severities: undefined }); // no answer rules: every finding goes to the forest
         }
         const found = w.scan();
         const now = measure && score(found); // a scan as the gate would meet it: old findings and three new ones
         const open = measure && score(w.stock.flat()); // everything open in the 15 services
-        if (measure) curve.push({ policy, arm: armName, seed, round, ...score(w.test), scanAccuracy: now.accuracy, scanUnsafe: now.unsafe, labels: rows.length, openAccuracy: open.accuracy, openUnsafe: open.unsafe });
+        if (measure) curve.push({ policy, arm: armName, seed, round, ...score(w.test), scanAccuracy: now.accuracy, scanUnsafe: now.unsafe, labels: rows.length, openAccuracy: open.accuracy, openUnsafe: open.unsafe, flips: '' });
         const label = (f, deploymentDecision) => rows.push({ ...f, scanId: `scan-${round}`, deploymentDecision });
         // the answers are drawn for every finding, so that all arms see the same sequence of scans and mistakes
         const answers = found.map(f => w.answer(f.truth)), held = arm?.gate && found.map(f => decide(f) === 'Hold');
@@ -91,6 +108,13 @@ async function simulate(policy, armName, seed, rounds) {
             if (held.some(Boolean)) toLabels(decisions, ids.length ? 'rejected' : 'approved', arm.gate === 'named' ? ids : []).forEach(d => label(d.vulnerability, d.userDecision));
         } else if (arm) found.forEach((f, i) => (!arm.gate || held[i]) && label(f, answers[i]));
     }
+    // same answers, trained ten times: the share of open findings that do not get the same decision every time
+    const last = w.stock.flat(), seen = last.map(() => new Set());
+    for (let i = 0; i < 10; i++) {
+        if (arm?.features) { await ml.trainAndLoadModels(); if (!arm.gate) setModels({ ...getModels(), severities: undefined }); }
+        last.forEach((f, k) => seen[k].add(decide(f)));
+    }
+    curve[curve.length - 1].flips = seen.filter(s => s.size > 1).length / last.length;
     return curve;
 }
 
@@ -117,7 +141,7 @@ async function main() {
     const avg = (rows, k) => (100 * rows.reduce((s, r) => s + r[k], 0) / rows.length).toFixed(1);
     for (const p of Object.keys(POLICIES)) for (const a of arms) {
         const at = (lo, hi) => results.filter(r => r.policy === p && r.arm === a && r.round >= lo && r.round <= hi), end = at(rounds - 9, rounds);
-        console.log(p.padEnd(9), a.padEnd(12), `new findings: start ${avg(at(0, 0), 'accuracy')}  round 10 ${avg(at(10, 10), 'accuracy')}  last ten ${avg(end, 'accuracy')} (unsafe ${avg(end, 'unsafe')}, needless ${avg(end, 'needless')}) | whole scan: last ten ${avg(end, 'scanAccuracy')} (unsafe ${avg(end, 'scanUnsafe')}) | all open: last ten ${avg(end, 'openAccuracy')} (unsafe ${avg(end, 'openUnsafe')})`);
+        console.log(p.padEnd(9), a.padEnd(12), `new findings: start ${avg(at(0, 0), 'accuracy')}  round 10 ${avg(at(10, 10), 'accuracy')}  last ten ${avg(end, 'accuracy')} (unsafe ${avg(end, 'unsafe')}, needless ${avg(end, 'needless')}) | whole scan: last ten ${avg(end, 'scanAccuracy')} (unsafe ${avg(end, 'scanUnsafe')}) | all open: last ten ${avg(end, 'openAccuracy')} (unsafe ${avg(end, 'openUnsafe')}), flips ${avg(at(Number(rounds), Number(rounds)), 'flips')}`);
     }
 }
 main().catch(e => { console.error(e.message); process.exit(1); });

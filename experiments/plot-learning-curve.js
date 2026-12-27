@@ -8,14 +8,16 @@ const [head, ...lines] = fs.readFileSync(path.join(dir, 'curve.csv'), 'utf8').tr
 const rows = lines.map(l => Object.fromEntries(l.map((v, i) => [head[i], isNaN(v) ? v : Number(v)])));
 const seeds = new Set(rows.map(r => r.seed)).size, rounds = Math.max(...rows.map(r => r.round));
 
-const PANELS = { context: 'Rule uses deployment facts', weakness: 'Rule uses weakness type + facts', team: 'Each service has its own rule', random: 'Control: random answers' };
+const PANELS = Object.fromEntries(Object.entries({ context: 'Rule uses deployment facts', weakness: 'Rule uses weakness type + facts', team: 'Each service has its own rule', change: 'Exposure of half the services changes after round 50', random: 'Control: random answers' }).filter(([p]) => rows.some(r => r.policy === p)));
 const HOLD = ['hold', 'Always hold (no learning)', '#666666'];
 const FIGURES = {
     'figure-1-features': ['What the model needs: accuracy on High findings it has never seen', [['ml9', 'Forest, 9 features', '#257de0'], ['ml7', 'Forest, 7 features', '#f47230'], HOLD]],
+    'figure-4-memory': ['Inside the gate: Random Forest or simple memory? All open High findings', [['gateNamed', 'Gate with Random Forest', '#257de0'], ['memory', 'Gate with memory only, no ML', '#f47230'], HOLD], 'openAccuracy'],
+    'figure-5-unseen': ['Without the gate rules: accuracy on High findings never seen before', [['ml9', 'Random Forest', '#257de0'], ['lookup', 'Majority per service and weakness type, no ML', '#f47230'], HOLD]],
     'figure-3-named': ['Naming the bad findings: accuracy on all open High findings, old and new', [['gateNamed', '/reject with IDs', '#257de0'], ['gateFinding', 'One answer per finding', '#f47230'], ['gateRun', '/reject without IDs', '#00b894'], HOLD], 'openAccuracy'],
     'figure-2-answers': ['How answers are given: accuracy on High findings it has never seen', [['ml9', 'Forest alone, one answer per finding', '#257de0'], ['gateFinding', 'Gate, one answer per finding', '#f47230'], ['gateRun', 'Gate as deployed, one answer per run', '#00b894'], HOLD]],
 };
-const W = 1000, PW = 370, PH = 210, LO = 30;
+const W = 1000, PW = 370, PH = 210, LO = 30, H = 110 + 290 * Math.ceil(Object.keys(PANELS).length / 2);
 const y = (v) => PH * (1 - (100 * v - LO) / (100 - LO)), x = (r) => PW * r / rounds;
 
 for (const [name, [title, series, metric = 'accuracy']] of Object.entries(FIGURES)) {
@@ -44,5 +46,5 @@ for (const [name, [title, series, metric = 'accuracy']] of Object.entries(FIGURE
     });
     let at = 50;
     const legend = series.map(([arm, label, color]) => { const g = `<path d="M${at} 72h22" stroke="${color}" stroke-width="2.5" ${arm === 'hold' ? 'stroke-dasharray="6 4"' : ''}/><text x="${at + 28}" y="76">${label}</text>`; at += 50 + label.length * 5.9; return g; }).join('');
-    fs.writeFileSync(path.join(dir, `${name}.svg`), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} 690" width="${W}" height="690"><style>text{font:12px "Segoe UI",Arial,sans-serif;fill:#666}.t{font-size:18px;font-weight:600;fill:#191919}.b{font-size:14px;font-weight:600;fill:#191919}.v{fill:#191919}</style><rect width="100%" height="100%" fill="#fff"/><text x="50" y="30" class="t">${title}</text><text x="50" y="50">Simulated findings and engineer, 5% wrong answers. Mean of ${seeds} repeats, band = 1 standard deviation.</text>${legend}${s}</svg>`);
+    fs.writeFileSync(path.join(dir, `${name}.svg`), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><style>text{font:12px "Segoe UI",Arial,sans-serif;fill:#666}.t{font-size:18px;font-weight:600;fill:#191919}.b{font-size:14px;font-weight:600;fill:#191919}.v{fill:#191919}</style><rect width="100%" height="100%" fill="#fff"/><text x="50" y="30" class="t">${title}</text><text x="50" y="50">Simulated findings and engineer, 5% wrong answers. Mean of ${seeds} repeats, band = 1 standard deviation.</text>${legend}${s}</svg>`);
 }
