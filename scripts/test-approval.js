@@ -72,6 +72,8 @@ async function stored(decision, refused = '') {
     assert.deepStrictEqual(typo.result, expired, 'an unknown ID is no answer');
     assert.strictEqual(typo.replies.filter(r => r.includes('`CVE-22`') && !r.includes('`CVE-2`')).length, 1, 'the wrong ID is reported once');
     assert.deepStrictEqual(longer.result, expired, '/approve takes no IDs');
+    assert.strictEqual(longer.replies.filter(r => r.startsWith('Not counted')).length, 2, 'every near miss gets one reply');
+    assert.ok(![...stranger.replies, ...quoted.replies].some(r => r.startsWith('Not counted')), 'no reply to a stranger or to normal text');
     assert.deepStrictEqual(await stored('approved'), ['CVE-1 Ignore', 'CVE-2 Ignore', 'javascript:S1 Ignore'], 'an approval covers what was held');
     assert.deepStrictEqual(await stored('rejected'), ['CVE-1 Hold', 'CVE-2 Hold', 'javascript:S1 Hold', 'CVE-3 Hold'], 'a refusal also covers the released High finding');
     assert.deepStrictEqual(await stored('rejected', 'CVE-2'), ['CVE-1 Ignore', 'CVE-2 Hold', 'javascript:S1 Ignore'], 'the findings that were not named are accepted');

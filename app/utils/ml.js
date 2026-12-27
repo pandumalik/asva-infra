@@ -104,7 +104,7 @@ function findBestAttribute(dataset, attributes, isRandomForest = false) {
     let attributesToConsider = attributes;
     if (isRandomForest) {
         const numFeaturesToSelect = Math.floor(Math.sqrt(attributes.length)) || 1;
-        attributesToConsider = [...attributes].sort(() => 0.5 - random()).slice(0, numFeaturesToSelect);
+        attributesToConsider = attributes.map(a => [random(), a]).sort((a, b) => a[0] - b[0]).slice(0, numFeaturesToSelect).map(([, a]) => a); // every attribute has the same chance
     }
 
     attributesToConsider.forEach(attribute => {
@@ -126,6 +126,7 @@ function getMajorityClass(dataset) {
         const label = item[targetAttribute];
         counts[label] = (counts[label] || 0) + 1;
     });
+    if (counts.Hold === counts.Ignore) return failsafe(dataset[0]); // a tie decides nothing
     return Object.keys(counts).reduce((a, b) => counts[a] > counts[b] ? a : b);
 }
 
@@ -220,6 +221,7 @@ function predictWithRandomForest(forest, newItem) {
         return fallback(newItem);
     }
 
+    if (votes.Hold === votes.Ignore) return failsafe(newItem); // a tie decides nothing
     return validVotes.reduce((a, b) => votes[a] > votes[b] ? a : b);
 }
 

@@ -3,7 +3,7 @@ const assert = require('assert');
 let rows;
 require.cache[require.resolve('../utils/db')] = { exports: { loadDataFromDB: async () => rows, loadDataFromFile: () => rows } };
 const { getModels } = require('../models');
-const { trainAndLoadModels, predict, predictWithRandomForest } = require('../utils/ml');
+const { trainAndLoadModels, predict, predictWithRandomForest, buildTree, buildRandomForest } = require('../utils/ml');
 console.log = () => {};
 
 const finding = (severity, scanType = 'SCA') => ({ severity, scanType, language: 'JS', repositoryName: 'a', exploitability: null, ingressExposure: null, privilegedContext: null, filesystemMutability: null, cweId: 'CWE-400', cveId: scanType === 'SCA' ? 'CVE-1' : null }); // null as in the database
@@ -29,12 +29,21 @@ const decide = async (labels) => {
     assert.strictEqual(high({ cveId: 'CVE-2' }), 'Hold', 'a new vulnerability is held, also when its CWE was approved');
     assert.strictEqual(high({}, 'IAC'), 'Ignore', 'an approved rule is released wherever it is found in the service');
     assert.strictEqual(high({ cweId: 'KSV-1' }, 'IAC'), 'Hold', 'another rule was never approved');
-    // opposite answers for the same findings: repeated, because the forest is random
-    for (let i = 0; i < 20; i++) assert.deepStrictEqual(await decide([...label('Hold'), ...label('Ignore')]), ['Ignore', 'Ignore', 'Hold', 'Hold'], 'a tie releases nothing');
+    assert.deepStrictEqual(await decide([...label('Hold'), ...label('Ignore')]), ['Ignore', 'Ignore', 'Hold', 'Hold'], 'a tie releases nothing');
     assert.deepStrictEqual(await decide([...label('Ignore', 10), ...label('Hold', 3)]), ['Ignore', 'Ignore', 'Hold', 'Hold'], 'one refusal takes back one approval, also when it covers fewer findings');
     const elsewhere = label('Hold', 50).map(r => ({ ...r, repositoryName: 'b' }));
     assert.deepStrictEqual(await decide([...label('Ignore'), ...elsewhere]), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'a refusal of one service does not touch another');
     assert.deepStrictEqual(await decide([...label('Hold'), ...label('Ignore'), ...label('Ignore'), ...label('Ignore')]), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'a clear majority of approvals releases High');
+    await decide([...label('Ignore'), ...label('Ignore', 5).map(r => ({ ...r, severity: 'LOW' }))]);
+    // half of the trees for each side: the severity decides, whichever side was counted first
+    const half = (a, b) => [...Array(25).fill(a), ...Array(25).fill(b)];
+    for (const votes of [half('Hold', 'Ignore'), half('Ignore', 'Hold')]) assert.deepStrictEqual(['HIGH', 'LOW'].map(s => predictWithRandomForest(votes, finding(s))), ['Hold', 'Ignore'], 'a tied vote releases no High finding');
+    for (const pair of [['Hold', 'Ignore'], ['Ignore', 'Hold']]) assert.strictEqual(buildTree(pair.map(d => ({ ...finding('HIGH'), deploymentDecision: d })), []), 'Hold', 'nor does a tied leaf');
+    // every attribute has the same chance to be considered: without any signal, the first one drawn becomes the root
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], same = Object.fromEntries(names.map(n => [n, 1]));
+    const roots = {};
+    buildRandomForest([{ ...same, deploymentDecision: 'Hold' }, { ...same, deploymentDecision: 'Ignore' }], names, 18000).filter(t => typeof t === 'object').forEach(t => { const k = Object.keys(t)[0]; roots[k] = (roots[k] || 0) + 1; });
+    names.forEach(n => assert.ok(roots[n] > 850 && roots[n] < 1150, `${n} was drawn ${roots[n]} times, about 1000 expected`));
     // mixed answers, trained again: the forest must be the same one
     const mixed = Array.from({ length: 60 }, (_, i) => ({ ...finding('HIGH', ['SCA', 'IAC'][i % 2]), cweId: `CWE-${i % 7}`, ingressExposure: i % 3 ? 1 : 0, scanId: i, deploymentDecision: i % 5 < 2 ? 'Hold' : 'Ignore' }));
     await decide(mixed);

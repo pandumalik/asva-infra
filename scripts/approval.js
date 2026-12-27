@@ -49,11 +49,12 @@ async function main() {
         // anyone can comment on a public repository, so the author counts, and the comment must be the command alone
         const comments = await github('GET', `issues/${issue.number}/comments?per_page=100`).catch(e => { console.error(e.message); return []; }); // one failed poll is not an answer
         for (const c of comments.filter(c => approvers.includes(c.user.login.toLowerCase()))) {
-            const [, command, rest] = /^\/(approve$|reject(?=\s|$))([^]*)$/.exec(c.body.trim()) || [];
-            if (!command) continue;
+            if (!/^\/(approve|reject)/i.test(c.body.trim())) continue;
+            const [, command, rest = ''] = /^\/(approve$|reject(?=\s|$))([^]*)$/.exec(c.body.trim()) || [];
             const { ids, unknown } = parseIds(rest, decisions);
-            if (unknown.length) { // not an answer: say so once and keep waiting
-                if (!warned.has(c.id)) await github('POST', `issues/${issue.number}/comments`, { body: `Not counted, because these IDs are not in this run: ${unknown.slice(0, 20).map(w => `\`${w.replace(/`/g, '').slice(0, 80)}\``).join(', ')}. Please answer again.` }).then(() => warned.add(c.id), e => console.error(e.message));
+            if (!command || unknown.length) { // not an answer: say so once and keep waiting
+                const why = command ? `these IDs are not in this run: ${unknown.slice(0, 20).map(w => `\`${w.replace(/`/g, '').slice(0, 80)}\``).join(', ')}` : 'an answer is exactly `/approve`, `/reject` or `/reject ID ID`';
+                if (!warned.has(c.id)) await github('POST', `issues/${issue.number}/comments`, { body: `Not counted, because ${why}. Please answer again.` }).then(() => warned.add(c.id), e => console.error(e.message));
                 continue;
             }
             decision = command === 'approve' ? 'approved' : 'rejected'; by = c.user.login; refused = ids;
