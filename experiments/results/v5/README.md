@@ -26,3 +26,36 @@ Written before the run.
 | 3 | `today`: DEPLOY by itself changes by less than 1 point from 8.5% | Critical findings decide most runs |
 | 4 | The forest still releases fewer findings wrongly than memory, in all 10 repeats | As in v3 and v4 |
 | 5 | No decision changes when the model is trained again | Fixed seed |
+
+## Result
+
+Weeks 13 to 52, rule `weakness`:
+
+| Setup | DEPLOY by itself | Questions per promotion | High and Critical findings wrongly released |
+|---|---|---|---|
+| v4, `today` | 8.5% | 3.17 | 3.34% |
+| **v5, `today`** | 8.5% | 3.17 | 3.31% |
+| `memory` (v4 and v5) | 8.8% | 3.12 | 6.94% |
+
+Rule `team`: DEPLOY 9.2% in v4 and 9.0% now, wrongly released 3.64% and 3.60%.
+
+## Expectation against result
+
+| # | Expected | Result | Match |
+|---|---|---|---|
+| 1 | `memory` as in v4 | All 1,560 weekly rows identical | **Yes** |
+| 2 | Wrongly released within 0.5 points of 3.3% | 0.03 points lower; single repeats between 0.38 lower and 0.33 higher | **Yes** |
+| 3 | DEPLOY within 1 point of 8.5% | 0.02 points lower | **Yes** |
+| 4 | Forest better than memory in all repeats | 10 of 10, for every rule | **Yes** |
+| 5 | No change when trained again | 0 changes in 60 simulations | **Yes** |
+
+## How to read this
+
+The repairs make the forest correct, not more accurate: the difference is as small as chance. In the control `random` it asks a little more (3.68 against 3.60 per promotion) and releases a little less wrongly (5.1% against 5.4%), as expected when a tie holds. The conclusions of v4 stay as they are.
+
+## What we do with it
+
+- Keep the repairs.
+- The other nine setups of v4 were not repeated.
+
+`weeks.csv`, `summary.txt`, `run.json`. Code: git tag `experiment-v5`.

@@ -2,7 +2,7 @@
 
 One folder per experiment. A result is never overwritten: a new question gets a new version. The code of each version has the git tag `experiment-vN`.
 
-All experiments here are simulations with an invented engineer, run on the real model code. The findings are invented too, except in v4, which starts from real scans. They show what the ML *can* learn, not the accuracy of ASVA.
+All experiments here are simulations with an invented engineer, run on the real model code. The findings are invented too, except in v4 and v5, which start from real scans. They show what the ML *can* learn, not the accuracy of ASVA.
 
 | Version | Question | Answer |
 |---|---|---|
@@ -10,8 +10,9 @@ All experiments here are simulations with an invented engineer, run on the real 
 | [v2](v2/README.md) | Does `/reject` with the IDs of the bad findings solve the problem found in v1? | Yes: 96 to 97% right on all open findings, as good as answering every finding, against 49 to 85% without IDs. But most of that is memory, not prediction |
 | [v3](v3/README.md) | Does the Random Forest add anything over simply remembering the answers? | Yes, as a second check: it cuts wrong releases by half or more, most of all when a service becomes exposed later. But its decisions are not fully repeatable |
 | [v4](v4/README.md) | What happens in a whole year of promotions that starts from the real scans? | The gate rarely says DEPLOY by itself (8.5%). The forest still halves the wrong releases. Old approvals that are never asked again cause most of the wrong releases that remain |
+| [v5](v5/README.md) | Does the gate still behave the same after two repairs of the forest (tied votes, unfair draw of attributes)? | Yes: 3.31% wrongly released against 3.34% before, still about half of memory alone |
 
-## Conclusion after v1 to v4
+## Conclusion after v1 to v5
 
 **ASVA is a safe gate with ML as a helper, not a gate that is run by ML.** The fixed rules and the remembered answers do most of the work. The Random Forest is a useful second check.
 
@@ -22,7 +23,7 @@ All experiments here are simulations with an invented engineer, run on the real 
 5. **The quality of the answers matters more than the model.** With 30% wrong answers, wrong releases rise from 3.3% to 14.5%, while the gate says DEPLOY *more* often (v4). So the number of automatic DEPLOYs never shows that the gate works well.
 6. **The largest remaining risk is an old approval.** 81% of the wrong releases in v4 were right when they were approved and got a public attack later. This is vulnerability drift again, now in the decision instead of the scan. How often it happens depends on the assumed attack rate.
 
-**What changed in the gate because of the experiments:** `/reject` with IDs (after v1) and a fixed random seed (after v3). The seed is the constant `1` in `app/utils/ml.js`. It is an arbitrary number, not tuned, and other seeds were not compared.
+**What changed in the gate because of the experiments:** `/reject` with IDs (after v1) a fixed random seed (after v3), and two repairs (after v4): a tied vote holds a High finding, and every attribute is drawn with the same chance. The seed is the constant `1` in `app/utils/ml.js`. It is an arbitrary number, not tuned, and other seeds were not compared.
 
 **What stays future work** (owner's decision): approvals that expire, and accepting one exact Critical for a limited time.
 
@@ -42,7 +43,7 @@ No reported result changes: the replay had no engineer labels, so every decision
 
 ## How to repeat a version
 
-To repeat a version exactly, check out its tag: since the fixed seed (after v3) the forest of the gate draws other random numbers.
+To repeat a version exactly, check out its tag: since the fixed seed (after v3) and the repairs (after v4) the forest of the gate draws other random numbers.
 
 Every README has the same parts: **why**, **expectation**, **setup**, **result**, **expectation against result**, **what we do with it**. The expectation is committed before the result is known (from v2 on).
 
