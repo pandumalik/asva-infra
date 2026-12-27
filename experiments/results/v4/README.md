@@ -51,7 +51,7 @@ Weeks 13 to 52, rule `weakness`:
 |---|---|---|---|---|
 | **Gate of today** | 8.5% | 3.2 | 1.9 | 3.3% |
 | Memory only, no forest | 8.8% | 3.1 | 1.8 | 6.9% |
-| Approvals expire after 90 days | 4.1% | 4.5 | 3.1 | **0.9%** |
+| Approvals expire after 90 days | 4.1% | 4.4 | 3.1 | **0.9%** |
 | Approvals expire after 30 days | 0.9% | 6.5 | 5.2 | 0.3% |
 | Critical accepted for 30 days | 17.2% | 2.0 | 0.7 | 3.3% |
 | Critical accepted for 90 days | **22.5%** | **1.6** | 0.3 | 3.6% |
