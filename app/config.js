@@ -7,7 +7,8 @@ const DATA_FILE = 'dataset.json';
 const USE_DATABASE = process.env.USE_DATABASE;
 const NUM_TREES_RF = 50;
 const targetAttribute = 'deploymentDecision';
-const features = ['severity', 'scanType', 'language', 'exploitability', 'ingressExposure', 'privilegedContext', 'filesystemMutability'];
+// repositoryName: an engineer's answer is about one service, so the trees must be able to tell services apart
+const features = ['severity', 'scanType', 'language', 'exploitability', 'ingressExposure', 'privilegedContext', 'filesystemMutability', 'repositoryName'];
 const metadataFeatures = ['"scanId"', '"repositoryName"'];
 
 const dbConfig = {

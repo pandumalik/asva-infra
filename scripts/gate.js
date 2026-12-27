@@ -219,10 +219,12 @@ async function main() {
     if (mode === 'label') {
         const label = { approved: 'Ignore', rejected: 'Hold' }[arg('decision')];
         if (!label) throw new Error(usage);
-        const held = JSON.parse(fs.readFileSync(path.join(OUT, 'response.json'), 'utf8')).detailedDecisions.filter(d => d.decision === 'Hold');
-        await api('/vulnerability', { scanId, repositoryName: SERVICE, detailedDecisions: held.map(d => ({ ...d, userDecision: label })) });
+        // a refusal also covers the High findings that an earlier approval released, else it could never take that approval back
+        const answered = JSON.parse(fs.readFileSync(path.join(OUT, 'response.json'), 'utf8')).detailedDecisions
+            .filter(d => d.decision === 'Hold' || (label === 'Hold' && d.vulnerability.slmVulnScoring === 'HIGH'));
+        await api('/vulnerability', { scanId, repositoryName: SERVICE, detailedDecisions: answered.map(d => ({ ...d, userDecision: label })) });
         await api('/retrain');
-        console.log(`${held.length} held findings stored as ${label}; the models are retraining.`);
+        console.log(`${answered.length} findings stored as ${label}; the models are retraining.`);
         return;
     }
 

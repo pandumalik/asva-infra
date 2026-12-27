@@ -30,6 +30,27 @@ async function attempt(comments) {
     return { code, answer: fs.readFileSync(output, 'utf8').trim(), ...seen };
 }
 
+// gate.js label, run from a copy because it reads out/ next to itself
+async function stored(decision) {
+    ['gate.js', 'transform.js'].forEach(f => fs.cpSync(path.join(__dirname, f), path.join(dir, 'scripts', f)));
+    ['out', 'demo-shop'].forEach(d => fs.mkdirSync(path.join(dir, d), { recursive: true }));
+    const finding = (slmVulnScoring, decision) => ({ decision, vulnerability: { slmVulnScoring } });
+    fs.writeFileSync(path.join(dir, 'out/response.json'), JSON.stringify({ detailedDecisions: [finding('CRITICAL', 'Hold'), finding('HIGH', 'Hold'), finding('HIGH', 'Ignore'), finding('LOW', 'Ignore')] }));
+    let labels;
+    const server = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', c => { body += c; }).on('end', () => {
+            if (req.url === '/vulnerability') labels = JSON.parse(body).detailedDecisions.map(d => `${d.vulnerability.slmVulnScoring} ${d.userDecision}`);
+            res.end();
+        });
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const child = spawn('node', [path.join(dir, 'scripts/gate.js'), 'label', '--scan-id', 'x', '--decision', decision], { env: { ...process.env, SERVICE_PATH: '', ASVA_URL: `http://127.0.0.1:${server.address().port}` } });
+    assert.strictEqual(await new Promise(r => child.on('close', r)), 0);
+    server.close();
+    return labels;
+}
+
 (async () => {
     const [yes, no, stranger, quoted, first] = await Promise.all([
         attempt([['owner', ' /approve\n']]), attempt([['owner', '/reject']]), attempt([['stranger', '/approve']]),
@@ -40,5 +61,7 @@ async function attempt(comments) {
     assert.deepStrictEqual(stranger, { code: 1, answer: 'answer=expired', events: ['waiting', 'expired'], closed: true });
     assert.deepStrictEqual(quoted, { code: 1, answer: 'answer=expired', events: ['waiting', 'expired'], closed: true });
     assert.strictEqual(first.code, 1, 'the first valid answer counts');
-    console.log('approval: 5 checks passed');
+    assert.deepStrictEqual(await stored('approved'), ['CRITICAL Ignore', 'HIGH Ignore'], 'an approval covers what was held');
+    assert.deepStrictEqual(await stored('rejected'), ['CRITICAL Hold', 'HIGH Hold', 'HIGH Hold'], 'a refusal also covers the released High finding');
+    console.log('approval: 7 checks passed');
 })();

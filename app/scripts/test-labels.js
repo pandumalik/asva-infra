@@ -6,8 +6,9 @@ const { getModels } = require('../models');
 const { trainAndLoadModels, predict, predictWithRandomForest } = require('../utils/ml');
 console.log = () => {};
 
-const finding = (severity, scanType = 'SCA') => ({ severity, scanType, language: 'JS', exploitability: null, ingressExposure: null, privilegedContext: null, filesystemMutability: null }); // null as in the database
-const label = (deploymentDecision) => ['HIGH', 'CRITICAL'].flatMap(s => ['SCA', 'IAC'].flatMap(t => Array(5).fill({ ...finding(s, t), deploymentDecision })));
+const finding = (severity, scanType = 'SCA') => ({ severity, scanType, language: 'JS', repositoryName: 'a', exploitability: null, ingressExposure: null, privilegedContext: null, filesystemMutability: null }); // null as in the database
+let scan = 0;
+const label = (deploymentDecision, n = 5, scanId = ++scan) => ['HIGH', 'CRITICAL'].flatMap(s => ['SCA', 'IAC'].flatMap(t => Array(n).fill({ ...finding(s, t), scanId, deploymentDecision })));
 const decide = async (labels) => {
     rows = labels;
     await trainAndLoadModels();
@@ -23,8 +24,12 @@ const decide = async (labels) => {
     assert.deepStrictEqual(await decide(label('Hold')), ['Ignore', 'Ignore', 'Hold', 'Hold'], 'a refusal must not hold Low and Medium');
     assert.deepStrictEqual(await decide(label('Ignore')), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'an approval releases High, never Critical');
     assert.strictEqual(predictWithRandomForest(getModels().rf, finding('HIGH', 'SAST')), 'Hold', 'an approval of SCA and IAC findings says nothing about SAST');
+    assert.strictEqual(predictWithRandomForest(getModels().rf, { ...finding('HIGH'), repositoryName: 'b' }), 'Hold', 'an approval of one service says nothing about another');
     // opposite answers for the same findings: repeated, because the forest is random
     for (let i = 0; i < 20; i++) assert.deepStrictEqual(await decide([...label('Hold'), ...label('Ignore')]), ['Ignore', 'Ignore', 'Hold', 'Hold'], 'a tie releases nothing');
+    assert.deepStrictEqual(await decide([...label('Ignore', 10), ...label('Hold', 3)]), ['Ignore', 'Ignore', 'Hold', 'Hold'], 'one refusal takes back one approval, also when it covers fewer findings');
+    const elsewhere = label('Hold', 50).map(r => ({ ...r, repositoryName: 'b' }));
+    assert.deepStrictEqual(await decide([...label('Ignore'), ...elsewhere]), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'a refusal of one service does not touch another');
     assert.deepStrictEqual(await decide([...label('Hold'), ...label('Ignore'), ...label('Ignore'), ...label('Ignore')]), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'a clear majority of approvals releases High');
     console.info('test-labels: all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -71,8 +71,8 @@ function handlePredict(req, res) {
                 return;
             }
 
-            // severity overrides are computed here, never accepted from the caller
-            for (const v of vulnerabilities) { if (v && typeof v === 'object') { delete v.contextualSeverity; delete v.slmVulnScoring; delete v.context; } }
+            // severity overrides are computed here, never accepted from the caller; the service decides which engineer answers count
+            for (const v of vulnerabilities) { if (v && typeof v === 'object') { v.repositoryName = repositoryName; delete v.contextualSeverity; delete v.slmVulnScoring; delete v.context; } }
             // adviceFor: patches for a run that was already decided; the dashboard shows them there, without a second gate decision
             const ev = (stage, data) => { if (!adviceFor || stage.startsWith('slm.')) emit(adviceFor || scanId, stage, data); };
             const gateStart = Date.now();

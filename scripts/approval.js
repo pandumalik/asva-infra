@@ -32,7 +32,7 @@ async function main() {
     const summary = fs.readFileSync(arg('summary'), 'utf8').slice(0, 50000);
     const issue = await github('POST', 'issues', {
         title: `Risk acceptance needed: ${scanId}`,
-        body: `The gate held this promotion. Comment \`/approve\` to accept the risk and go on, or \`/reject\` to stop. `
+        body: `The gate held this promotion. Comment \`/approve\` to accept the risk and go on, or \`/reject\` to stop; a refusal also takes back an earlier approval of High findings in this service. `
             + `Only these accounts are heard: ${approvers.map(a => `\`${a}\``).join(', ')}. No answer in ${minutes} minutes stops the promotion.\n\n[Workflow run and PDF report](${run})\n\n${summary}`,
     });
     console.log(`waiting for a decision in ${issue.html_url}`);
