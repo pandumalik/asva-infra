@@ -9,6 +9,7 @@ All experiments here are simulations with invented findings and an invented engi
 | [v1](v1/README.md) | Can the ML learn from an engineer's answers, and what does it need for that? | Yes, with 9 features and one answer per finding. With one answer per run, as the gate asked then, it learns almost nothing |
 | [v2](v2/README.md) | Does `/reject` with the IDs of the bad findings solve the problem found in v1? | Yes: 96 to 97% right on all open findings, as good as answering every finding, against 49 to 85% without IDs. But most of that is memory, not prediction |
 | [v3](v3/README.md) | Does the Random Forest add anything over simply remembering the answers? | Yes, as a second check: it cuts wrong releases by half or more, most of all when a service becomes exposed later. But its decisions are not fully repeatable |
+| [v4](v4/README.md) | What happens in a whole year of promotions that starts from the real scans? | Running |
 
 To repeat a version exactly, check out its tag: since the fixed seed (after v3) the forest of the gate draws other random numbers.
 
