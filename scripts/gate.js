@@ -3,7 +3,7 @@
 //   node scripts/gate.js scan     --tool NAME --image REF --scan-id ID         one scanner, result in out/ (GitHub runs them as parallel jobs)
 //   node scripts/gate.js baseline --image REF --scan-id ID [--scans DIR]       scan at build time and store the result
 //   node scripts/gate.js gate     --image REF --scan-id ID --baseline-id ID [--scans DIR]   full gate at promotion, plus drift since the build
-//   node scripts/gate.js label    --scan-id ID --decision approved|rejected    store the engineer's answer as training labels
+//   node scripts/gate.js label    --scan-id ID --decision approved|rejected [--refused "ID ID"]    store the engineer's answer as training labels
 //   node scripts/gate.js event    --scan-id ID --stage NAME --data JSON        one line for the dashboard
 // --scans DIR takes the results of earlier "scan" runs; without it every scanner runs here.
 // Env: ASVA_URL (default http://localhost:8080), SLM=off|explain|fix (default off)
@@ -14,6 +14,7 @@ const http = require('http');
 const path = require('path');
 const { execFile } = require('child_process');
 const { mapVulnerabilities } = require('./transform');
+const { idOf, parseIds, toLabels } = require('./answers');
 
 const ROOT = path.join(__dirname, '..');
 const SHOP = path.join(ROOT, 'demo-shop');
@@ -204,7 +205,7 @@ const summary = [];
 const say = (line) => { console.log(line); summary.push(line); };
 
 async function main() {
-    const usage = 'usage: gate.js scan|baseline|gate|label|event --scan-id ID [--image REF] [--tool NAME] [--baseline-id ID] [--scans DIR] [--decision approved|rejected] [--stage NAME --data JSON]';
+    const usage = 'usage: gate.js scan|baseline|gate|label|event --scan-id ID [--image REF] [--tool NAME] [--baseline-id ID] [--scans DIR] [--decision approved|rejected [--refused "ID ID"]] [--stage NAME --data JSON]';
     if (!['scan', 'baseline', 'gate', 'label', 'event'].includes(mode) || !scanId) throw new Error(usage);
     if (['scan', 'baseline', 'gate'].includes(mode) && !image && !EXTERNAL) throw new Error(usage);
     if (!LANGUAGE || !fs.existsSync(SOURCE)) throw new Error(`SERVICE_PATH must be an existing apps/<go|java|node>/<name> folder, not ${SOURCE}`);
@@ -217,14 +218,13 @@ async function main() {
         return fs.writeFileSync(scanFile(OUT, tool), JSON.stringify(findings));
     }
     if (mode === 'label') {
-        const label = { approved: 'Ignore', rejected: 'Hold' }[arg('decision')];
-        if (!label) throw new Error(usage);
-        // a refusal also covers the High findings that an earlier approval released, else it could never take that approval back
-        const answered = JSON.parse(fs.readFileSync(path.join(OUT, 'response.json'), 'utf8')).detailedDecisions
-            .filter(d => d.decision === 'Hold' || (label === 'Hold' && d.vulnerability.slmVulnScoring === 'HIGH'));
-        await api('/vulnerability', { scanId, repositoryName: SERVICE, detailedDecisions: answered.map(d => ({ ...d, userDecision: label })) });
+        const decisions = JSON.parse(fs.readFileSync(path.join(OUT, 'response.json'), 'utf8')).detailedDecisions;
+        const { ids, unknown } = parseIds(arg('refused') || '', decisions);
+        if (unknown.length) throw new Error(`not in this run: ${unknown.join(' ')}`);
+        const answered = toLabels(decisions, arg('decision'), ids);
+        await api('/vulnerability', { scanId, repositoryName: SERVICE, detailedDecisions: answered });
         await api('/retrain');
-        console.log(`${answered.length} findings stored as ${label}; the models are retraining.`);
+        console.log(`${answered.length} findings stored, ${answered.filter(d => d.userDecision === 'Hold').length} of them refused; the models are retraining.`);
         return;
     }
 
@@ -255,9 +255,10 @@ async function main() {
                 items: fresh.slice(0, 50).map(v => ({ severity: v.severity, id: v.cveId, name: v.vulnerabilityName.slice(0, 160) })) });
             if (comparable) fresh.slice(0, 20).forEach(v => say(`- ${v.severity} ${v.cveId || ''} ${v.vulnerabilityName}`));
         }
-        say('\n| Held finding | Layer | Scanner severity | In this deployment |\n|---|---|---|---|');
-        response.detailedDecisions.filter(d => d.decision === 'Hold').slice(0, 40).forEach(({ vulnerability: v }) =>
-            say(`| ${v.cveId ? v.cveId + ' ' : ''}${v.vulnerabilityName.replace(/[|\n]/g, ' ').slice(0, 110)} | ${v.scanType} | ${v.severity} | ${v.slmVulnScoring} |`));
+        say('\n| ID | Held finding | Layer | Scanner severity | In this deployment |\n|---|---|---|---|---|');
+        response.detailedDecisions.filter(d => d.decision === 'Hold').slice(0, 200).forEach(({ vulnerability: v }) =>
+            say(`| ${idOf(v)} | ${v.vulnerabilityName.replace(/[|\n]/g, ' ').slice(0, 110)} | ${v.scanType} | ${v.severity} | ${v.slmVulnScoring} |`));
+        if (holdCount > 200) say(`\n${holdCount - 200} more held findings are only in the PDF report.`);
         if (SLM === 'fix') await suggestFixes(response);
         fs.writeFileSync(path.join(OUT, 'report.pdf'), await api('/report', { scanId, repositoryName: SERVICE }, { raw: true }));
     }

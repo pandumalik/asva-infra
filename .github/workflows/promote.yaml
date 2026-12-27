@@ -75,6 +75,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       answer: ${{ steps.ask.outputs.answer }}
+      refused: ${{ steps.ask.outputs.refused }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/asva
@@ -106,4 +107,6 @@ jobs:
       - uses: ./.github/actions/asva
       - uses: actions/download-artifact@v8
         with: { name: asva-result, path: out }
-      - run: node scripts/gate.js label --scan-id "$SCAN_ID" --decision "${{ needs.approval.outputs.answer }}"
+      - run: node scripts/gate.js label --scan-id "$SCAN_ID" --decision "${{ needs.approval.outputs.answer }}" --refused "$REFUSED"
+        env:
+          REFUSED: ${{ needs.approval.outputs.refused }}
