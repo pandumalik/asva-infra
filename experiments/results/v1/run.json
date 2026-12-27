@@ -1,0 +1,17 @@
+{
+ "note": "Rebuilt afterwards from curve.csv and the git history: the script did not write this file yet when v1 ran.",
+ "finished": "2026-12-27T02:42:28Z",
+ "commit": "4b4177e075288b1c0bd60498e6c741eb50354d88",
+ "committedAfterRun": true,
+ "rounds": 100,
+ "seeds": 10,
+ "arms": [
+  "hold",
+  "ml7",
+  "ml9",
+  "ml9small",
+  "id3",
+  "gateFinding",
+  "gateRun"
+ ]
+}
