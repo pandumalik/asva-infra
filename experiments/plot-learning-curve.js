@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Draws DIR/curve.csv (written by learning-curve.js) as two SVG figures. Lines are means over the repeats, bands are one standard deviation.
+// Draws DIR/curve.csv (written by learning-curve.js) as SVG figures, one for each comparison the file has data for. Lines are means over the repeats, bands are one standard deviation.
 //   node experiments/plot-learning-curve.js DIR
 const fs = require('fs');
 const path = require('path');
@@ -12,12 +12,14 @@ const PANELS = { context: 'Rule uses deployment facts', weakness: 'Rule uses wea
 const HOLD = ['hold', 'Always hold (no learning)', '#666666'];
 const FIGURES = {
     'figure-1-features': ['What the model needs: accuracy on High findings it has never seen', [['ml9', 'Forest, 9 features', '#257de0'], ['ml7', 'Forest, 7 features', '#f47230'], HOLD]],
+    'figure-3-named': ['Naming the bad findings: accuracy on all open High findings, old and new', [['gateNamed', '/reject with IDs', '#257de0'], ['gateFinding', 'One answer per finding', '#f47230'], ['gateRun', '/reject without IDs', '#00b894'], HOLD], 'openAccuracy'],
     'figure-2-answers': ['How answers are given: accuracy on High findings it has never seen', [['ml9', 'Forest alone, one answer per finding', '#257de0'], ['gateFinding', 'Gate, one answer per finding', '#f47230'], ['gateRun', 'Gate as deployed, one answer per run', '#00b894'], HOLD]],
 };
 const W = 1000, PW = 370, PH = 210, LO = 30;
 const y = (v) => PH * (1 - (100 * v - LO) / (100 - LO)), x = (r) => PW * r / rounds;
 
-for (const [name, [title, series]] of Object.entries(FIGURES)) {
+for (const [name, [title, series, metric = 'accuracy']] of Object.entries(FIGURES)) {
+    if (!head.includes(metric) || series.some(([arm]) => !rows.some(r => r.arm === arm))) continue;
     let s = '';
     Object.entries(PANELS).forEach(([policy, label], i) => {
         const ends = [];
@@ -27,7 +29,7 @@ for (const [name, [title, series]] of Object.entries(FIGURES)) {
         s += `<text x="${PW / 2}" y="${PH + 36}" text-anchor="middle">Round (scan, answer, retrain)</text>`;
         [...series].reverse().forEach(([arm, , color]) => {
             const by = {};
-            rows.filter(r => r.policy === policy && r.arm === arm).forEach(r => (by[r.round] = by[r.round] || []).push(r.accuracy));
+            rows.filter(r => r.policy === policy && r.arm === arm).forEach(r => (by[r.round] = by[r.round] || []).push(r[metric]));
             const pts = Object.entries(by).map(([r, a]) => { const m = a.reduce((p, q) => p + q) / a.length; return [x(r), m, Math.sqrt(a.reduce((p, q) => p + (q - m) ** 2, 0) / a.length)]; });
             const line = (f, list = pts) => list.map(p => `${p[0].toFixed(1)} ${y(f(p)).toFixed(1)}`).join('L');
             if (arm !== 'hold') s += `<path d="M${line(p => Math.min(1, p[1] + p[2]))}L${line(p => p[1] - p[2], [...pts].reverse())}Z" fill="${color}" opacity=".1"/>`;

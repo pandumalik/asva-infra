@@ -1,0 +1,13 @@
+{
+ "date": "2026-12-27T02:50:14.422Z",
+ "commit": "39279b0f6eb09c7e93d0925a90aa23649e0dd0eb",
+ "uncommittedChanges": true,
+ "rounds": 100,
+ "seeds": 10,
+ "arms": [
+  "hold",
+  "gateRun",
+  "gateNamed",
+  "gateFinding"
+ ]
+}

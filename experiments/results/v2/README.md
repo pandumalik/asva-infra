@@ -19,3 +19,45 @@ Accuracy here is measured on all open High findings of the 15 services, old and 
 | 3 | At most 2% of the findings are released although they should be held | 5% of the simulated answers are wrong, but a release needs more approvals than refusals |
 | 4 | Control: with random answers, findings never seen before stay near 50% | There is nothing to learn |
 | 5 | The three setups that were also in v1 give exactly the same numbers as in v1 | Same code path and same random numbers; otherwise v1 and v2 cannot be compared |
+
+## Setup
+
+Same as [v1](../v1/README.md): 100 rounds of scan, decide, answer, retrain; 15 services; 5% of the answers wrong; 10 repeats. In `/reject` with IDs, the simulated engineer names every held finding that should be held. The meaning of the answers comes from the real gate code (`scripts/answers.js`).
+
+New in v2 is the measurement on **all open High findings of the 15 services**. v1 measured only the one service scanned in a round, and findings never seen before.
+
+## Result
+
+Accuracy on all open High findings, mean of the last ten rounds:
+
+| The engineer decides by... | Always hold (no ML) | `/reject` without IDs | **`/reject` with IDs** | One answer per finding |
+|---|---|---|---|---|
+| Deployment facts | 64% | 85% | **96%** | 96% |
+| Weakness type and facts | 55% | 63% | **97%** | 97% |
+| A different rule per service | 49% | 49% | **97%** | 97% |
+| Random answers (control) | 50% | 51% | 81% | 81% |
+
+After 25 rounds, `/reject` with IDs is already at 88 to 90% for the three real rules, and after 50 rounds at about 95%.
+
+![Accuracy per round for the ways of answering](figure-3-named.png)
+
+## Expectation against result
+
+| # | Expected | Result | Match |
+|---|---|---|---|
+| 1 | At most 5 points worse than one answer per finding | 0.1 points or less on average, 0.6 in the worst repeat | **Yes** |
+| 2 | At least 10 points better than plain `/reject` in the two mixed cases | +34 and +48 points | **Yes**, much more than expected |
+| 3 | At most 2% wrongly released | 1.2 to 1.6% on average for the real rules, but up to 2.9% in single repeats; 4.6% in the control | **On average yes**, not in every repeat |
+| 4 | Control stays near 50% on findings never seen before | 50.3% | **Yes** |
+| 5 | Same numbers as v1 for the three shared setups | All 8,920 shared measurements identical | **Yes** |
+
+## How to read this
+
+**Most of the 97% is memory, not prediction.** The control shows it: with random answers there is nothing to learn, yet the gate reaches 81% on open findings, because it remembers what it was told about each one. On findings never seen before, `/reject` with IDs reaches only 60 to 69%, against 50 to 62% for always holding. That is intended: the gate holds every new CVE for a person.
+
+## What we do with it
+
+- Keep `/reject` with IDs. It gives the gate the same knowledge as answering every finding, with one comment.
+- Open question for a next version: does the Random Forest add anything over simply remembering the answers? v2 cannot tell them apart.
+
+All measurements: `curve.csv`, `summary.txt`, `run.json`. Code: git tag `experiment-v2`. The run took 17 minutes. `run.json` reports uncommitted changes: only the script that draws the chart was being edited.
