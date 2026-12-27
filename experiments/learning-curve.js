@@ -76,7 +76,6 @@ async function simulate(policy, armName, seed, rounds) {
     if (arm?.trees) config.NUM_TREES_RF = arm.trees; // before ml.js reads it
     const { getModels, setModels } = require(APP + 'models'), ml = require(APP + 'utils/ml');
     if (arm?.features) features.splice(0, features.length, ...arm.features);
-    Math.random = rng(seed); // the forest draws from it
     let table = new Map();
     const kind = (f) => `${f.repositoryName}|${f.scanType}|${f.cweId}`;
     const decide = (f) => (!arm ? 'Hold' : arm.lookup ? (table.get(kind(f)) < 0 ? 'Ignore' : 'Hold') : arm.memory ? (rows.length ? ml.predict('Ignore', f) : 'Hold') : arm.id3 ? ml.predict(getModels().id3, f) : ml.predictWithRandomForest(getModels().rf, f));

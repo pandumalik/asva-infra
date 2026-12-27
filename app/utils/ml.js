@@ -56,6 +56,15 @@ function fallback(item) {
     return failsafe(item);
 }
 
+// Seeded (mulberry32) and restarted for every forest: the same answers must always give the same decisions, also after a restart.
+let seed;
+function random() {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
 function calculateEntropy(dataset) {
     const counts = {};
     const total = dataset.length;
@@ -95,7 +104,7 @@ function findBestAttribute(dataset, attributes, isRandomForest = false) {
     let attributesToConsider = attributes;
     if (isRandomForest) {
         const numFeaturesToSelect = Math.floor(Math.sqrt(attributes.length)) || 1;
-        attributesToConsider = [...attributes].sort(() => 0.5 - Math.random()).slice(0, numFeaturesToSelect);
+        attributesToConsider = [...attributes].sort(() => 0.5 - random()).slice(0, numFeaturesToSelect);
     }
 
     attributesToConsider.forEach(attribute => {
@@ -148,11 +157,12 @@ function buildTree(dataset, attributes, isRandomForest = false) {
 }
 
 function buildRandomForest(dataset, attributes, numTrees) {
+    seed = 1;
     const forest = [];
     for (let i = 0; i < numTrees; i++) {
         const sample = [];
         for (let j = 0; j < dataset.length; j++) {
-            sample.push(dataset[Math.floor(Math.random() * dataset.length)]);
+            sample.push(dataset[Math.floor(random() * dataset.length)]);
         }
         forest.push(buildTree(sample, attributes, true));
     }

@@ -82,6 +82,6 @@ Share of open findings that did not get the same decision in all ten trainings: 
 ## What we do with it
 
 - Keep the Random Forest.
-- Proposed: give the forest a fixed random seed, so that the same answers always give the same decisions.
+- Proposed: give the forest a fixed random seed, so that the same answers always give the same decisions. Done after v3.
 
 All measurements: `curve.csv`, `summary.txt`, `run.json`. Code: git tag `experiment-v3`. The setup `gateNamed` gives the same numbers as in v2 (all 4,880 shared measurements, together with `hold`).

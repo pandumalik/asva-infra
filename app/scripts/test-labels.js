@@ -35,5 +35,11 @@ const decide = async (labels) => {
     const elsewhere = label('Hold', 50).map(r => ({ ...r, repositoryName: 'b' }));
     assert.deepStrictEqual(await decide([...label('Ignore'), ...elsewhere]), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'a refusal of one service does not touch another');
     assert.deepStrictEqual(await decide([...label('Hold'), ...label('Ignore'), ...label('Ignore'), ...label('Ignore')]), ['Ignore', 'Ignore', 'Ignore', 'Hold'], 'a clear majority of approvals releases High');
+    // mixed answers, trained again: the forest must be the same one
+    const mixed = Array.from({ length: 60 }, (_, i) => ({ ...finding('HIGH', ['SCA', 'IAC'][i % 2]), cweId: `CWE-${i % 7}`, ingressExposure: i % 3 ? 1 : 0, scanId: i, deploymentDecision: i % 5 < 2 ? 'Hold' : 'Ignore' }));
+    await decide(mixed);
+    const forest = JSON.stringify(getModels().rf);
+    await decide(mixed);
+    assert.strictEqual(JSON.stringify(getModels().rf), forest, 'the same answers give the same forest');
     console.info('test-labels: all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });
